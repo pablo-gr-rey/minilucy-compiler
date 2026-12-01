@@ -104,9 +104,11 @@ let () =
       Format.printf "/**************************************/@.";
       Format.printf "/* Typed ast                          */@.";
       Format.printf "/**************************************/@.";
-      Typed_ast_printer.print_node_list_std ft
+      Typed_ast_printer.print_tnode_list ft
     end;
     if !type_only then exit 0;
+
+    let _ = Expanded_ast_printer.print_eexpr in
 
     (* let nt = Norm.norm_file ft in
     if !verbose then begin

@@ -12,7 +12,8 @@ tel;
 
 node quatro(a, b, c, d: int) returns (e: int);
 let
-    e = a+b+c+d;
+    -- e = a+b+c+d;
+    e = if ((2,3) <> (3, 4)) then 2 else 3;
 tel;
 
 node tt() returns (e: int);
@@ -35,14 +36,16 @@ node dep2(x: int; c: bool) returns (y: int);
 var b: bool; y1,y2: int;
 let
     b = c and not c;
-    y1 = whe_n(x, c and not c);
-    y2 = whe_n(x, not (c and not c));
+    y1 = whe_n(x, b);
+    y2 = x when not b;
+    -- y1 = whe_n(x, c and not c);
+    -- y2 = whe_n(x, not (c and not c));
     y = merge b (true -> y1) (false -> y2);
 tel;
 
-node cyc(c1, c2: bool) returns (d: bool);
+node cyc(c1, c2: bool) returns (d, e: bool);
 let
-    d = (c1 when c2) and (c2 when c1);
+    (d, e) = if c1 then (c2, c1 and c2) else (c1, c2 and c1);
 tel;
 
 node testA1(c: bool; x: int) returns (d: bool; y: int);
@@ -120,3 +123,27 @@ node counter (ini:int; inc:int; rest:bool) returns (n:int)
 let
   n = if rest then ini else ((0 fby n) + inc);
 tel
+
+node several(c: bool; x1: int when not c; x2: int when c) returns (y1, y2: int);
+let
+    (y1, y2) = (x1, x2) fby (x1+1, x2+1);
+tel;
+
+node weird() returns (y: int);
+let
+    y = if ( (1, 2) = (3,4)) then 1 else 2;
+tel;
+
+node i_r(j: bool) returns (a: int; b: real);
+let
+   (a, b) = pre (3, 5.6);
+tel;
+
+node poly(a, b: int) returns (c, d, e: int; f: real);
+var g, h: int; j: bool;
+let
+    (c, d) = if (a > 0) then (test_int(a, b), test_int(b, a)) else test2(b < 0);
+    j = ((a, b, g) = (b, a, g)) and ((a, b, a, h) <> (b, a, b, h));
+    (e, f) = merge j (false -> (test_int(b, a), real_of_int(b))) (true -> i_r(not j));
+    (g, h) = test2(true) fby test2(false);
+tel;

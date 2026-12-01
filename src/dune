@@ -4,6 +4,9 @@
   asttypes
   c_printer
   c_utils
+  expanded_ast
+  expanded_ast_printer
+  expansion
   graph
   hept_utils
   ident

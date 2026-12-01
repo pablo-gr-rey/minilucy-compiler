@@ -35,6 +35,7 @@ var c: bool;
 let
     -- c = sum(b, a);
     -- c = sum(a, b);
+    -- (y, c) = sum(a, b);
     c = true and false;
     y = sum(a, b);
 tel;

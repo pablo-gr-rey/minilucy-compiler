@@ -10,12 +10,15 @@ open Asttypes
 
 (* update: now, we can build both (int * int) * int and int * (int * int) as distinct types, but we keep the latter as "canonical" (i.e. the way we type a tuple (1, 2, 3)) *)
 
+(* update: we go back to the previous style... the issue is that otherwise we can build unwanted types like explained before, and our GADT does not impose enough contraints. this notably induces problem at the expansion/clock calculus step (because we want our GADT to express exactly what is possible, no more and no less). *)
+(* the only reason for keeping NTY_bty as bty | nty + nty was to allow typing polymorphic primitives: for example, if : (bool * ('a * 'a)) -> 'a does not have any representant if 'a is not a bty. now, we only allow these primitives to take btys, and we expand expressions such as if c then (a1, a2) else (b1, b2) as (if c then a1 else b1, if c then a2 else b2) *)
+
 (* base types *)
 type _ bty = BTY_int : int bty | BTY_bool : bool bty | BTY_real : float bty
 and boxed_bty = Box_bty : 'a bty -> boxed_bty
 
 (* non-empty pattern type *)
-and _ nety = NTY_bty : 'a bty -> 'a nety | NTY_pair : 'a nety * 'b nety -> ('a * 'b) nety
+and _ nety = NTY_bty : 'a bty -> 'a nety | NTY_pair : 'a bty * 'b nety -> ('a * 'b) nety
 and boxed_nety = Box_nety : 'a nety -> boxed_nety
 
 (* possibly empty pattern type *)
@@ -76,9 +79,10 @@ and (_, _) typed_prim =
   (* standard functions on clocks *)
   | TYP_arrow : ('a * 'a, 'a) typed_prim
   | TYP_fby : ('a * 'a, 'a) typed_prim
-  | TYP_pre : ('a, 'a) typed_prim
+  | TYP_pre : 'a bty -> ('a, 'a) typed_prim
+    (* we must take a 'a bty, otherwise we could build e.g. pre(int*int -> int*int) (for the other primitives, this is not possible) *)
   | TYP_when : bool typed_var * bool -> ('a, 'a) typed_prim
-    (* we can even make sure that the when & merge are on boolean variables :) true = when; false = when not *)
+  (* we can even make sure that the when & merge are on boolean variables :) true = when; false = when not *)
   | TYP_merge :
       bool typed_var
       -> ('a * 'a, 'a) typed_prim (* merge var (true => e1) (false => e2) *)
@@ -117,7 +121,7 @@ and 'a t_ne_patt = {
 }
 
 and boxed_t_ne_patt = Box_t_ne_patt : 'a t_ne_patt -> boxed_t_ne_patt
-and _ t_patt_desc = TP_patt : 'a t_ne_patt_desc -> 'a t_patt_desc | TP_unit : unit t_patt_desc
+and _ t_patt_desc = TP_patt : 'a t_ne_patt -> 'a t_patt_desc | TP_unit : unit t_patt_desc
 and 'a t_patt = { tpatt_desc : 'a t_patt_desc; tpatt_type : 'a ty; tpatt_loc : location }
 and boxed_t_patt = Box_t_patt : 'a t_patt -> boxed_t_patt
 
@@ -150,8 +154,8 @@ let rec eq_nety : type a b. a nety -> b nety -> (a, b) eq option =
  fun x y ->
   match (x, y) with
   | NTY_bty bx, NTY_bty by -> eq_bty bx by
-  | NTY_pair (tx1, tx2), NTY_pair (ty1, ty2) ->
-      begin match (eq_nety tx1 ty1, eq_nety tx2 ty2) with
+  | NTY_pair (bx, tx), NTY_pair (by, ty) ->
+      begin match (eq_bty bx by, eq_nety tx ty) with
       | Some Refl, Some Refl -> Some Refl (* ocaml type system magic *)
       | _ -> None
       end

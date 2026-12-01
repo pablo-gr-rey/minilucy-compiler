@@ -19,10 +19,12 @@ type p_op =
   | Op_mul
   | Op_div
   | Op_mod
+  | Op_neg (* unary *)
   | Op_add_f
   | Op_sub_f
   | Op_mul_f
   | Op_div_f
+  | Op_neg_f (* unary *)
   | Op_not
   | Op_and
   | Op_or

@@ -231,9 +231,9 @@ expr:
 | MERGE IDENT LPAREN CONST_BOOL merge_arrow expr RPAREN LPAREN CONST_BOOL merge_arrow expr RPAREN
 	{ mk_expr (PE_merge ($2, $4, $6, $9, $11))}
 | MINUS expr /* %prec uminus */
-    { mk_expr (PE_op (Op_sub, [$2])) }
+    { mk_expr (PE_op (Op_neg, [$2])) }
 | MINUS_F expr /* %prec uminus_f */
-	{ mk_expr (PE_op (Op_sub_f, [$2])) }
+	{ mk_expr (PE_op (Op_neg_f, [$2])) }
 | NOT expr
     { mk_expr (PE_op (Op_not, [$2])) }
 | PRE expr
