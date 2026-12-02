@@ -1,30 +1,53 @@
 (* expanded ast: before clock calculus, we have to expand function calls to make sure that each function is called only on variables *)
-(* thanks to our GADT, this step cannot fail by construction! otherwise, we would have to include (theorically unreachable) runtime fails, error types, etc *)
+(* thanks to our GADT, this step maintains typing, and cannot fail by construction! otherwise, we would have to include (theorically unreachable) runtime fails, error types, etc *)
 
 (* also thanks to GADT, we cannot write bad code... for example, I had not thought about the case of polymorphic functions, which makes this phase more difficult: since variables must only have base types and not tuples, we have to expand (a, b) = if c then (a1, b1) else (a2, b2) into a = if c then a1 else a2; b = if c then b1 else b2, and likewise for clock primitives *)
-(* for equality, we have to expand (a1, b1) = (a2, b2) into a1 = a2 and b1 = b2, and likewise for neq! *)
-(* the other option is to introduce tuples variable, but this looks like a big change since there are only a few polymorphic primitives *)
+(* at first, I started doing it here, and then changed my conventions, so now these steps are done in typing and expansion is very easy *)
 
 open Asttypes
-open Typing
 open Typed_ast
 open Expanded_ast
+open Format
 
-(* the easiest way I've found is to first build from an expression an equivalent expression made of vars, with a possibly nested structure (unlike a patt) *)
-(* then, this makes it simpler to handle nodes and prims *)
-type _ gen_patt =
-  | EP_pair : 'a gen_patt * 'b gen_patt -> ('a * 'b) gen_patt
-  | EP_var : 'a typed_var -> 'a gen_patt
-  | EP_unit : unit gen_patt
+type error =
+  | UnexpectedENodeType : Ident.t -> error (* should not happen if the code is not bugged *)
+
+exception Error of location * error
+
+let report fmt = function
+  | UnexpectedENodeType id ->
+      fprintf fmt
+        "internal error in expansion.ml: t_node -> e_node map has incoherent types for node %a"
+        Ident.print_full id
+
+let error loc e = raise (Error (loc, e))
+
+let bty_of_const : type a. a const -> a bty = function
+  | TC_int _ -> BTY_int
+  | TC_bool _ -> BTY_bool
+  | TC_real _ -> BTY_real
+  | TC_nil_int -> BTY_int
+  | TC_nil_bool -> BTY_bool
+  | TC_nil_real -> BTY_real
+
+(* when we build a function call, we have to get the e_node from the corresponding t_node *)
+(* this map t_node.id -> e_node. the issue is that I do not see how to easily ensure that this map maintain type (e.g. that it maps a ('a, 'b) t_node to a ('a, 'b) e_node) *)
+(* (the only way I see without re-implementing stdlib map is to maintain a list of boxed ('a, 'b) t_node * ('a, 'b) e_node) and search linearly for a map; there are some libraries e.g. gmap which provide this feature, but it is essentially maintaining the invariant and asserting false if it is broken, so this is the same as raising errors myself) *)
+module NMap = Map.Make (Ident)
 
 (* from a list of locals, list of equations, and expression, build an expression with the same type made only of idents, possibly adding new locals and equations *)
+(* this preserves typing! *)
 let rec convert_expr : type a.
-    boxed_t_patt -> e_equation list -> a t_expr -> boxed_t_patt * e_equation list * a gen_patt =
- fun locs equs te ->
+    boxed_t_patt ->
+    e_equation list ->
+    boxed_e_node NMap.t ->
+    a t_expr ->
+    boxed_t_patt * e_equation list * boxed_e_node NMap.t * a t_ne_patt =
+ fun n_locs n_equs node_map te ->
   let ty = te.texpr_ty in
   (* build a new var, assign it to the expression, and returns it *)
   let mk_with_var bty expr =
-    let n_locs, n_equs, nee = expand_expr locs equs expr in
+    let n_locs, n_equs, node_map, nee = expand_expr n_locs n_equs node_map expr in
     let new_var = (Ident.make_temp Ident.Stream, bty) in
     let new_eq =
       EQ_eq
@@ -35,122 +58,139 @@ let rec convert_expr : type a.
           },
           nee )
     in
-    (cons_patt new_var n_locs, new_eq :: n_equs, new_var)
+    (Typing.cons_patt new_var n_locs, new_eq :: n_equs, node_map, new_var)
+  in
+  let mk_nepatt desc = { tnepatt_desc = desc; tnepatt_type = ty; tnepatt_loc = te.texpr_loc } in
+  let mk_nepatt_nty desc nty =
+    { tnepatt_desc = desc; tnepatt_type = nty; tnepatt_loc = te.texpr_loc }
   in
   match te.texpr_desc with
-  | TE_unit -> (locs, equs, EP_unit)
   | TE_const c ->
-      let (TY_nty (NTY_bty bty)) = ty in  (* here, the type checker knows that ty must be a bty since it the type of TE_const c! *)
-      let n_locs, n_equs, n_var = mk_with_var bty te in
-      (n_locs, n_equs, EP_var n_var)
-  | TE_ident var -> (locs, equs, EP_var var)  (* yay! *)
+      let bty = bty_of_const c in
+      let n_locs, n_equs, node_map, n_var = mk_with_var bty te in
+      (n_locs, n_equs, node_map, mk_nepatt (TPNE_var n_var))
+  | TE_ident var -> (n_locs, n_equs, node_map, mk_nepatt (TPNE_var var)) (* easy! *)
   | TE_pair (te1, te2) ->
-      let n_locs, n_equs, p1 = convert_expr locs equs te1 in
-      let n_locs, n_equs, p2 = convert_expr n_locs n_equs te2 in
-      n_locs, n_equs, EP_pair (p1, p2)
-  | TE_app (func, expr) ->
+      let (NTY_pair (bty, _)) = te.texpr_ty in
+      (* type checker knows that the type is necessarily of this form because it has a product type! this avoids useless runtime checks *)
+      let n_locs, n_equs, node_map, p1 = convert_expr n_locs n_equs node_map te1 in
+      (* it is also useful because it means that p1 is necessarily a single var, since it has a bty type *)
+      let n_locs, n_equs, node_map, p2 = convert_expr n_locs n_equs node_map te2 in
+      let var =
+        match (p1.tnepatt_desc, p1.tnepatt_type, bty) with
+        (* we include the type and bty to help ocaml refute the cases, otherwise it can't do it automatically *)
+        | TPNE_var var, _, _ -> var
+        | _ -> .
+      in
+      (n_locs, n_equs, node_map, mk_nepatt (TPNE_cons (var, p2)))
+  | TE_app _ | TE_null_app _ ->
       (* we have to build variables corresponding to the return type of the function, add an equation tmp1, ..., tmpk = func(expr) and return the correct pattern *)
-      let rec build_var : type a. a t_ne_patt
+      let rec build_patt : type a. a nety -> boxed_t_patt -> a t_ne_patt * boxed_t_patt =
+       fun nety n_locs ->
+        match nety with
+        | NTY_bty bty ->
+            let new_var = (Ident.make_temp Ident.Stream, bty) in
+            (mk_nepatt_nty (TPNE_var new_var) (NTY_bty bty), Typing.cons_patt new_var n_locs)
+        | NTY_pair (bty, nety) ->
+            let new_var = (Ident.make_temp Ident.Stream, bty) in
+            let new_patt, n_locs = build_patt nety n_locs in
+            ( mk_nepatt_nty (TPNE_cons (new_var, new_patt)) (NTY_pair (bty, nety)),
+              Typing.cons_patt new_var n_locs )
+      in
+      let n_locs, n_equs, node_map, nee = expand_expr n_locs n_equs node_map te in
+      let patt, n_locs = build_patt te.texpr_ty n_locs in
+      let new_eq = EQ_eq (patt, nee) in
+      (n_locs, new_eq :: n_equs, node_map, patt)
 
+(* this preserves typing! *)
 and expand_expr : type a.
-    boxed_t_patt -> e_equation list -> a t_expr -> boxed_t_patt * e_equation list * a e_expr =
- fun locs equs te ->
+    boxed_t_patt ->
+    e_equation list ->
+    boxed_e_node NMap.t ->
+    a t_expr ->
+    boxed_t_patt * e_equation list * boxed_e_node NMap.t * a e_expr =
+ fun n_locs n_equs node_map te ->
   let ty = te.texpr_ty in
   let mk_expr eed = { eexpr_desc = eed; eexpr_ty = ty; eexpr_loc = te.texpr_loc } in
-  let mk eed = (locs, equs, mk_expr eed) in
+  let mk eed = (n_locs, n_equs, node_map, mk_expr eed) in
   match te.texpr_desc with
-  | TE_unit -> mk EE_unit
   | TE_const c -> mk (EE_const c)
   | TE_ident id -> mk (EE_ident id)
   | TE_pair (te1, te2) ->
-      let locs, equs, ee1 = expand_expr locs equs te1 in
-      let locs, equs, ee2 = expand_expr locs equs te2 in
-      (locs, equs, mk_expr (EE_pair (ee1, ee2)))
+      let n_locs, n_equs, node_map, ee1 = expand_expr n_locs n_equs node_map te1 in
+      let n_locs, n_equs, node_map, ee2 = expand_expr n_locs n_equs node_map te2 in
+      (n_locs, n_equs, node_map, mk_expr (EE_pair (ee1, ee2)))
   | TE_app (func, args) ->
-      (* this is the core (and the only non-trivial part of this function) *)
+      (* this is the core, and the only non-trivial part, of this function) *)
       (* for every argument which is not already a TE_ident, we create a new temporary variable, add an equation setting this variable to the argument and replace it in the list *)
-
-      (* this takes a bty argument; if it is not an ident, then creates a new var, a new equation setting this temp var and returns the temp var *)
-      let handle_bty_arg : type a.
-          boxed_t_patt ->
-          e_equation list ->
-          a t_expr ->
-          a bty ->
-          boxed_t_patt * e_equation list * a typed_var =
-       fun locs equs te bty ->
-        let loc = te.texpr_loc in
-        match te.texpr_desc with
-        | TE_ident var -> (locs, equs, var)
-        | _ ->
-            let n_locs, n_equs, nee = expand_expr locs equs te in
-            let new_var = (Ident.make_temp Ident.Stream, bty) in
-            let new_eq =
-              EQ_eq
-                ( { tnepatt_desc = TPNE_var new_var; tnepatt_type = NTY_bty bty; tnepatt_loc = loc },
-                  nee )
-            in
-            (cons_patt new_var n_locs, new_eq :: n_equs, new_var)
+      let n_locs, n_equs, node_map, patt = convert_expr n_locs n_equs node_map args in
+      let tpatt =
+        {
+          tpatt_desc = TP_patt patt;
+          tpatt_type = TY_nty patt.tnepatt_type;
+          tpatt_loc = patt.tnepatt_loc;
+        }
       in
+      let node_map, n_func =
+        match func with
+        | TYF_prim prim -> (node_map, ETYF_prim prim)
+        | TYF_node node ->
+            let node_map, enode = get_enode node_map node in
+            (node_map, ETYF_node enode)
+      in
+      (n_locs, n_equs, node_map, mk_expr (EE_app (n_func, tpatt)))
+  | TE_null_app node ->
+      let node_map, enode = get_enode node_map node in
+      let tpatt = { tpatt_desc = TP_unit; tpatt_type = TY_unit; tpatt_loc = te.texpr_loc } in
+      (n_locs, n_equs, node_map, mk_expr (EE_app (ETYF_node enode, tpatt)))
 
-      begin match func with
-      | TYF_node e_node ->
-          (* nodes are easy because their input is a pattern, so there is no complex expansion needed (all arguments have base types) *)
+(* we are essentially memoizing the nodes we have already constructed. note that currently, at typing phase, all nodes must refer to previously typed node, so when we look up a node it should already exist. but in the future, it might be interesting to allow calls to nodes defined further down, as long as there is no cycle. *)
+and get_enode : type a b.
+    boxed_e_node NMap.t -> (a, b) t_node -> boxed_e_node NMap.t * (a, b) e_node =
+ fun node_map node ->
+  match NMap.find_opt node.tn_name node_map with
+  | None ->
+      let node_map, enode = expand_node node_map node in
+      (NMap.add node.tn_name (Box_e_node enode) node_map, enode)
+  | Some (Box_e_node enode) -> (
+      (* by construction, these nodes have the same type, but I'm not sure how to maintain this invariant in node_map *)
+      let (TN_desc (t_in, t_out, _)) = node.tn_desc in
+      let (EN_desc (e_in, e_out, _)) = enode.en_desc in
+      match
+        (eq_ty t_in.tpatt_type e_in.tpatt_type, eq_nety t_out.tnepatt_type e_out.tnepatt_type)
+      with
+      | Some Refl, Some Refl -> (node_map, enode)
+      | _ -> error dummy_loc (UnexpectedENodeType node.tn_name))
+(* should not happen *)
 
-          (* from an expression which has a pattern type, return an equivalent expression as a pattern (transforming it into a list of equivalent variables) *)
-          let rec handle_ne_patt : type a.
-              boxed_t_patt ->
-              e_equation list ->
-              a t_expr ->
-              a t_ne_patt ->
-              boxed_t_patt * e_equation list * a t_ne_patt =
-           fun locs equs te patt_ty ->
-            match patt_ty.tnepatt_desc with
-            | TPNE_var var ->
-                (* if the pattern is a single bty, it means that we only have one argument, so we can use our aux function *)
-                (* this does not mean that the argument te is a var, just that it has a base type *)
-                let bty = snd var in
-                let n_locs, n_equs, n_var = handle_bty_arg locs equs te bty in
-                ( n_locs,
-                  n_equs,
-                  {
-                    tnepatt_desc = TPNE_var n_var;
-                    tnepatt_type = NTY_bty bty;
-                    tnepatt_loc = te.texpr_loc;
-                  } )
-            | TPNE_cons (var, spatt) -> (
-                (* otherwise, there are at least two arguments *)
-                (* either te is a function call which returns a pair type, or a pair of two arguments *)
-                let bty = snd var in
-                match te.texpr_desc with
-                | TE_pair (arg1, rest) ->
-                    (* here, thanks to the GADT magic, we know that arg1 has type bty, and that rest has the same type as spatt! so we can type the first argument as before, and the rest by a recursive call. OCaml is very smart *)
-                    let n_locs, n_equs, n_var = handle_bty_arg locs equs arg1 bty in
-                    let n_locs, n_equs, n_patt = handle_ne_patt n_locs n_equs rest spatt in
-                    ( n_locs,
-                      n_equs,
-                      {
-                        tnepatt_desc = TPNE_cons (n_var, n_patt);
-                        tnepatt_type = NTY_pair (NTY_bty bty, n_patt.tnepatt_type);
-                        tnepatt_loc = te.texpr_loc;
-                      } )
-                | _ -> ())
-          in
-          ()
-      | TYF_prim _ -> failwith "bruuh"
-      end
+and expand_eq n_locs n_equs node_map (TQ_eq (patt, expr)) =
+  let n_locs, n_equs, node_map, ee = expand_expr n_locs n_equs node_map expr in
+  (n_locs, EQ_eq (patt, ee) :: n_equs, node_map)
 
-let expand_eq locs equs (TQ_eq (patt, expr)) : boxed_t_patt * e_equation list =
-  let nvars, ee = expand_expr locs expr in
-  (nvars, EQ_eq (patt, ee))
-
-let expand_node : type a b. (a, b) t_node -> (a, b) e_node =
- fun node ->
-  let (TN_desc (input, local, locs)) = node.tn_desc in
-  let new_equs, new_vars =
+(* this preserves typing! *)
+and expand_node : type a b.
+    boxed_e_node NMap.t -> (a, b) t_node -> boxed_e_node NMap.t * (a, b) e_node =
+ fun node_map node ->
+  let (TN_desc (input, output, locs)) = node.tn_desc in
+  let Box_t_patt n_locs, n_equs, node_map =
     List.fold_left
-      (fun (equs, vs) eq ->
-        let new_vars, neq = expand_eq vs eq in
-        (neq :: equs, new_vars))
-      ([], Box_t_patt locs) node.tn_equs
+      (fun (n_locs, n_equs, node_map) eq -> expand_eq n_locs n_equs node_map eq)
+      (Box_t_patt locs, [], node_map) node.tn_equs
   in
-  ()
+  ( node_map,
+    {
+      en_name = node.tn_name;
+      en_desc = EN_desc (input, output, n_locs);
+      en_equs = List.rev n_equs;
+      en_loc = node.tn_loc;
+    } )
+
+let expand_nodes node_list =
+  let _, node_list =
+    List.fold_left
+      (fun (node_map, node_list) (Box_t_node node) ->
+        let node_map, enode = expand_node node_map node in
+        (node_map, Box_e_node enode :: node_list))
+      (NMap.empty, []) node_list
+  in
+  List.rev node_list

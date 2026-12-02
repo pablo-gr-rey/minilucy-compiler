@@ -11,7 +11,6 @@ let rec print_eexpr : type a. formatter -> a e_expr -> unit =
     if is_pair e.eexpr_desc then fprintf fmt "(%a)" print_eexpr e else print_eexpr fmt e
   in
   match e.eexpr_desc with
-  | EE_unit -> fprintf fmt "()"
   | EE_const c -> print_const fmt c
   | EE_ident (x, _) -> fprintf fmt "%a" Ident.print_full x
   | EE_pair (e1, e2) -> fprintf fmt "%a, %a" print_par e1 print_par e2

@@ -94,7 +94,9 @@ let print_const : type a. formatter -> a const -> unit =
   | TC_int n -> fprintf fmt "%d" n
   | TC_bool b -> fprintf fmt "%b" b
   | TC_real f -> fprintf fmt "%f" f
-  | TC_nil b -> fprintf fmt "nil (%a)" print_bty b
+  | TC_nil_int -> fprintf fmt "nil (int)"
+  | TC_nil_bool -> fprintf fmt "nil (bool)"
+  | TC_nil_real -> fprintf fmt "nil (real)"
 
 let print_op fmt op =
   match op with
@@ -189,12 +191,12 @@ let rec print_texpr : type a. formatter -> a t_expr -> unit =
     if is_pair e.texpr_desc then fprintf fmt "(%a)" print_texpr e else print_texpr fmt e
   in
   match e.texpr_desc with
-  | TE_unit -> fprintf fmt "()"
   | TE_const c -> print_const fmt c
   | TE_ident (x, _) -> fprintf fmt "%a" Ident.print_full x
   | TE_pair (e1, e2) -> fprintf fmt "%a, %a" print_par e1 print_par e2
   | TE_app (TYF_node n, e) -> fprintf fmt "%a@[(%a)@]" Ident.print_full n.tn_name print_texpr e
   | TE_app (TYF_prim p, e) -> fprintf fmt "%s@[(%a)@]" (prim_name p) print_texpr e
+  | TE_null_app n -> fprintf fmt "%a()" Ident.print_full n.tn_name
 
 (* if bool is true, we print types, otherwise not *)
 let rec print_ne_patt_desc : type a. bool -> formatter -> a t_ne_patt_desc -> unit =

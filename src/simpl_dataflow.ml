@@ -1,4 +1,7 @@
-(* TODO: the normalization process creates a lot of useless temp variables, e.g. a = temp and temp = ... (or (temp1, temp2) = ...) that we can replace if they only appear once otherwise; we also should simplify variables with the same definition (if e1, e2 are local variables with the same definition, then we should merge them)
+(* the normalization process creates a lot of useless temp variables, e.g. a = temp and temp = ... (or (temp1, temp2) = ...) that we can replace if one of them is a local var *)
+(* TODO: if a local variable has a "simple" definition, or if is only used once otherwise, it might be wise to replace it (e.g. expansion puts every function argument in a variable) *)
+(* TODO: we also should simplify variables with the same definition (if e1, e2 are local variables with the same definition, then we should merge them) *)
+(*
   This only works once we have completed clock inference; otherwise, if a: bool and b: bool when a, then we cannot replace b by a even if we have equations b = true and a = true *)
 
 open Asttypes

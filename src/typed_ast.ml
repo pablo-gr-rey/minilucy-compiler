@@ -13,6 +13,9 @@ open Asttypes
 (* update: we go back to the previous style... the issue is that otherwise we can build unwanted types like explained before, and our GADT does not impose enough contraints. this notably induces problem at the expansion/clock calculus step (because we want our GADT to express exactly what is possible, no more and no less). *)
 (* the only reason for keeping NTY_bty as bty | nty + nty was to allow typing polymorphic primitives: for example, if : (bool * ('a * 'a)) -> 'a does not have any representant if 'a is not a bty. now, we only allow these primitives to take btys, and we expand expressions such as if c then (a1, a2) else (b1, b2) as (if c then a1 else b1, if c then a2 else b2) *)
 
+(* also, to ensure that there is no unit hanging around, I entirely remove unit types and add a special expression TE_null_app to type functions with no input. this makes everything a lot easier (in particular, it removes all the unit type machinery)! *)
+(* now, so-called types are almost never used (only to type possibly empty patterns) *)
+
 (* base types *)
 type _ bty = BTY_int : int bty | BTY_bool : bool bty | BTY_real : float bty
 and boxed_bty = Box_bty : 'a bty -> boxed_bty
@@ -38,7 +41,10 @@ and _ const =
   | TC_int : int -> int const
   | TC_bool : bool -> bool const
   | TC_real : float -> float const
-  | TC_nil : 'a bty -> 'a const
+  (* at first, I had TC_nil : 'a bty -> 'a const which was more elegant, but the OCaml checker could not guess by itself that it entails that the type of a const is a bty *)
+  | TC_nil_int : int const
+  | TC_nil_bool : bool const
+  | TC_nil_real : float const
 
 and t_clock = TC_base | TC_when of t_clock * Ident.t | TC_whennot of t_clock * Ident.t
 
@@ -93,17 +99,17 @@ and (_, _) typed_func =
   | TYF_prim : ('a, 'b) typed_prim -> ('a, 'b) typed_func
 
 (* to handle primitives and node generically, we need to specify runtime types as well *)
-and ('a, 'b) fun_spec = { func : ('a, 'b) typed_func; input_ty : 'a ty; output_ty : 'b ty }
+and ('a, 'b) fun_spec = { func : ('a, 'b) typed_func; input_ty : 'a ty; output_ty : 'b nety }
 and boxed_fun_spec = Box_fun_spec : ('a, 'b) fun_spec -> boxed_fun_spec
 
 and _ t_expr_desc =
-  | TE_unit : unit t_expr_desc
   | TE_const : 'a const -> 'a t_expr_desc
   | TE_ident : 'a typed_var -> 'a t_expr_desc
   | TE_pair : 'a t_expr * 'b t_expr -> ('a * 'b) t_expr_desc
   | TE_app : ('a, 'b) typed_func * 'a t_expr -> 'b t_expr_desc
+  | TE_null_app : (unit, 'b) t_node -> 'b t_expr_desc
 
-and 'a t_expr = { texpr_desc : 'a t_expr_desc; texpr_ty : 'a ty; texpr_loc : location }
+and 'a t_expr = { texpr_desc : 'a t_expr_desc; texpr_ty : 'a nety; texpr_loc : location }
 
 (* having to box things is a bit annoying, but that's because we can't write a function returning an existential type directly *)
 (* e.g. we would like to do essentially let type_expr : env -> pexpr -> exists a, a t_expr, so we write type_expr : env -> pexpr -> boxed_t_expr which we have to match later *)

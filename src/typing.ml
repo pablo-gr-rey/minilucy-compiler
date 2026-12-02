@@ -10,6 +10,7 @@ type error =
   | ExpectedBaseType : 'a bty * 'b bty * string -> error (* (has type 'a bty, expected 'b bty) *)
   | ExpectedNeType : 'a nety * 'b nety * string -> error
   | ExpectedType : 'a ty * 'b ty * string -> error
+  | UnexpectedNonBaseNEType : 'a nety * string -> error
   | UnexpectedNonBaseType : 'a ty * string -> error
   | UnexpectedUnit
   | UnexpectedBaseType : 'a bty * string -> error
@@ -29,7 +30,6 @@ type error =
 
 exception Error of location * error
 
-let dummy_loc = (Lexing.dummy_pos, Lexing.dummy_pos)
 let error loc e = raise (Error (loc, e))
 let errors loc s = error loc (Other s)
 
@@ -65,6 +65,10 @@ let report fmt = function
       fprintf fmt
         "type mismatch while typing %s: got type %a but expected a base type (int, real or bool)"
         str print_ty ty
+  | UnexpectedNonBaseNEType (nety, str) ->
+      fprintf fmt
+        "type mismatch while typing %s: got type %a but expected a base type (int, real or bool)"
+        str print_nety nety
   | UnexpectedUnit -> fprintf fmt "unexpected unit expression"
   | UnexpectedBaseType (bty, str) ->
       fprintf fmt "unexpected (base) type %a while typing %s" print_bty bty str
@@ -132,7 +136,12 @@ let bty_of_ty : type a. a ty -> location -> string -> a bty =
  fun ty loc str ->
   match ty with TY_nty (NTY_bty bty) -> bty | _ -> error loc (UnexpectedNonBaseType (ty, str))
 
+let bty_of_nety : type a. a nety -> location -> string -> a bty =
+ fun nty loc str ->
+  match nty with NTY_bty bty -> bty | _ -> error loc (UnexpectedNonBaseNEType (nty, str))
+
 let ty_of_pair a b = TY_nty (NTY_pair (a, NTY_bty b))
+let nty_of_pair a b = NTY_pair (a, NTY_bty b)
 
 let bty_of_pty = function
   | Tint -> Box_bty BTY_int
@@ -145,92 +154,74 @@ module Prims = struct
   let box func input_ty output_ty = Box_fun_spec { func = TYF_prim func; input_ty; output_ty }
 
   (* unop *)
-  let not_spec = box TYP_not (ty_of_bty BTY_bool) (ty_of_bty BTY_bool)
-  let neg_spec = box TYP_neg (ty_of_bty BTY_int) (ty_of_bty BTY_int)
-  let neg_f_spec = box TYP_neg_f (ty_of_bty BTY_real) (ty_of_bty BTY_real)
+  let not_spec = box TYP_not (ty_of_bty BTY_bool) (NTY_bty BTY_bool)
+  let neg_spec = box TYP_neg (ty_of_bty BTY_int) (NTY_bty BTY_int)
+  let neg_f_spec = box TYP_neg_f (ty_of_bty BTY_real) (NTY_bty BTY_real)
 
   (* equality (polymorphic) *)
-  let eq_spec bty = box TYP_eq (TY_nty (NTY_pair (bty, NTY_bty bty))) (ty_of_bty BTY_bool)
-  let neq_spec bty = box TYP_neq (TY_nty (NTY_pair (bty, NTY_bty bty))) (ty_of_bty BTY_bool)
+  let eq_spec bty = box TYP_eq (TY_nty (NTY_pair (bty, NTY_bty bty))) (NTY_bty BTY_bool)
+  let neq_spec bty = box TYP_neq (TY_nty (NTY_pair (bty, NTY_bty bty))) (NTY_bty BTY_bool)
 
   (* comparisons (may work on integer and real) *)
   let lt_spec : type a. a bty -> location -> boxed_fun_spec =
    fun bty loc ->
     match bty with
-    | BTY_int -> box TYP_lt (ty_of_pair BTY_int BTY_int) (ty_of_bty BTY_bool)
-    | BTY_real -> box TYP_lt_f (ty_of_pair BTY_real BTY_real) (ty_of_bty BTY_bool)
+    | BTY_int -> box TYP_lt (ty_of_pair BTY_int BTY_int) (NTY_bty BTY_bool)
+    | BTY_real -> box TYP_lt_f (ty_of_pair BTY_real BTY_real) (NTY_bty BTY_bool)
     | _ -> error loc (UnexpectedBaseType (bty, "operator <"))
 
   let le_spec : type a. a bty -> location -> boxed_fun_spec =
    fun bty loc ->
     match bty with
-    | BTY_int -> box TYP_le (ty_of_pair BTY_int BTY_int) (ty_of_bty BTY_bool)
-    | BTY_real -> box TYP_le_f (ty_of_pair BTY_real BTY_real) (ty_of_bty BTY_bool)
+    | BTY_int -> box TYP_le (ty_of_pair BTY_int BTY_int) (NTY_bty BTY_bool)
+    | BTY_real -> box TYP_le_f (ty_of_pair BTY_real BTY_real) (NTY_bty BTY_bool)
     | _ -> error loc (UnexpectedBaseType (bty, "operator <="))
 
   let gt_spec : type a. a bty -> location -> boxed_fun_spec =
    fun bty loc ->
     match bty with
-    | BTY_int -> box TYP_gt (ty_of_pair BTY_int BTY_int) (ty_of_bty BTY_bool)
-    | BTY_real -> box TYP_gt_f (ty_of_pair BTY_real BTY_real) (ty_of_bty BTY_bool)
+    | BTY_int -> box TYP_gt (ty_of_pair BTY_int BTY_int) (NTY_bty BTY_bool)
+    | BTY_real -> box TYP_gt_f (ty_of_pair BTY_real BTY_real) (NTY_bty BTY_bool)
     | _ -> error loc (UnexpectedBaseType (bty, "operator >"))
 
   let ge_spec : type a. a bty -> location -> boxed_fun_spec =
    fun bty loc ->
     match bty with
-    | BTY_int -> box TYP_ge (ty_of_pair BTY_int BTY_int) (ty_of_bty BTY_bool)
-    | BTY_real -> box TYP_ge_f (ty_of_pair BTY_real BTY_real) (ty_of_bty BTY_bool)
+    | BTY_int -> box TYP_ge (ty_of_pair BTY_int BTY_int) (NTY_bty BTY_bool)
+    | BTY_real -> box TYP_ge_f (ty_of_pair BTY_real BTY_real) (NTY_bty BTY_bool)
     | _ -> error loc (UnexpectedBaseType (bty, "operator >="))
 
   (* arithmetic (integer and real) *)
-  let add_spec = box TYP_add (ty_of_pair BTY_int BTY_int) (ty_of_bty BTY_int)
-  let sub_spec = box TYP_sub (ty_of_pair BTY_int BTY_int) (ty_of_bty BTY_int)
-  let mul_spec = box TYP_mul (ty_of_pair BTY_int BTY_int) (ty_of_bty BTY_int)
-  let div_spec = box TYP_div (ty_of_pair BTY_int BTY_int) (ty_of_bty BTY_int)
-  let mod_spec = box TYP_mod (ty_of_pair BTY_int BTY_int) (ty_of_bty BTY_int)
-  let neg_spec = box TYP_neg (ty_of_bty BTY_int) (ty_of_bty BTY_int)
-  let add_f_spec = box TYP_add_f (ty_of_pair BTY_real BTY_real) (ty_of_bty BTY_real)
-  let sub_f_spec = box TYP_sub_f (ty_of_pair BTY_real BTY_real) (ty_of_bty BTY_real)
-  let mul_f_spec = box TYP_mul_f (ty_of_pair BTY_real BTY_real) (ty_of_bty BTY_real)
-  let div_f_spec = box TYP_div_f (ty_of_pair BTY_real BTY_real) (ty_of_bty BTY_real)
-  let neg_f_spec = box TYP_neg_f (ty_of_bty BTY_real) (ty_of_bty BTY_real)
+  let add_spec = box TYP_add (ty_of_pair BTY_int BTY_int) (NTY_bty BTY_int)
+  let sub_spec = box TYP_sub (ty_of_pair BTY_int BTY_int) (NTY_bty BTY_int)
+  let mul_spec = box TYP_mul (ty_of_pair BTY_int BTY_int) (NTY_bty BTY_int)
+  let div_spec = box TYP_div (ty_of_pair BTY_int BTY_int) (NTY_bty BTY_int)
+  let mod_spec = box TYP_mod (ty_of_pair BTY_int BTY_int) (NTY_bty BTY_int)
+  let add_f_spec = box TYP_add_f (ty_of_pair BTY_real BTY_real) (NTY_bty BTY_real)
+  let sub_f_spec = box TYP_sub_f (ty_of_pair BTY_real BTY_real) (NTY_bty BTY_real)
+  let mul_f_spec = box TYP_mul_f (ty_of_pair BTY_real BTY_real) (NTY_bty BTY_real)
+  let div_f_spec = box TYP_div_f (ty_of_pair BTY_real BTY_real) (NTY_bty BTY_real)
 
   (* boolean operators *)
-  let and_spec = box TYP_and (ty_of_pair BTY_bool BTY_bool) (ty_of_bty BTY_bool)
-  let or_spec = box TYP_or (ty_of_pair BTY_bool BTY_bool) (ty_of_bty BTY_bool)
-  let impl_spec = box TYP_impl (ty_of_pair BTY_bool BTY_bool) (ty_of_bty BTY_bool)
+  let and_spec = box TYP_and (ty_of_pair BTY_bool BTY_bool) (NTY_bty BTY_bool)
+  let or_spec = box TYP_or (ty_of_pair BTY_bool BTY_bool) (NTY_bty BTY_bool)
+  let impl_spec = box TYP_impl (ty_of_pair BTY_bool BTY_bool) (NTY_bty BTY_bool)
 
   (* if *)
   let if_spec bty =
-    box TYP_if (TY_nty (NTY_pair (BTY_bool, NTY_pair (bty, NTY_bty bty)))) (ty_of_bty bty)
+    box TYP_if (TY_nty (NTY_pair (BTY_bool, NTY_pair (bty, NTY_bty bty)))) (NTY_bty bty)
 
   (* conversions *)
-  let int_of_real_spec = box TYP_int_of_real (ty_of_bty BTY_real) (ty_of_bty BTY_int)
-  let real_of_int_spec = box TYP_real_of_int (ty_of_bty BTY_int) (ty_of_bty BTY_real)
+  let int_of_real_spec = box TYP_int_of_real (ty_of_bty BTY_real) (NTY_bty BTY_int)
+  let real_of_int_spec = box TYP_real_of_int (ty_of_bty BTY_int) (NTY_bty BTY_real)
 
   (* clock primitives *)
-  let arrow_spec bty = box TYP_arrow (ty_of_pair bty bty) (ty_of_bty bty)
-  let fby_spec bty = box TYP_fby (ty_of_pair bty bty) (ty_of_bty bty)
-  let pre_spec bty = box (TYP_pre bty) (ty_of_bty bty) (ty_of_bty bty)
-  let when_spec var b bty = box (TYP_when (var, b)) (ty_of_bty bty) (ty_of_bty bty)
-  let merge_spec var bty = box (TYP_merge var) (ty_of_pair bty bty) (ty_of_bty bty)
+  let arrow_spec bty = box TYP_arrow (ty_of_pair bty bty) (NTY_bty bty)
+  let fby_spec bty = box TYP_fby (ty_of_pair bty bty) (NTY_bty bty)
+  let pre_spec bty = box (TYP_pre bty) (ty_of_bty bty) (NTY_bty bty)
+  let when_spec var b bty = box (TYP_when (var, b)) (ty_of_bty bty) (NTY_bty bty)
+  let merge_spec var bty = box (TYP_merge var) (ty_of_pair bty bty) (NTY_bty bty)
 end
-
-(* let rec type_expr_list nodes env loc exprs =
-  let mk : type a. a t_expr_desc -> a ty -> boxed_t_expr =
-   fun ted ty -> Box_t_expr { texpr_desc = ted; texpr_ty = ty; texpr_loc = loc }
-  in
-
-  match exprs with
-  | [] -> mk TE_unit TY_unit
-  | [ pe ] -> type_expr nodes env pe
-  | pe :: pel ->
-      (* we build a canonical representation NTY_pair (NTY_bty bt1, NTY_pair (...)) *)
-      let (Box_t_expr te1) = type_expr nodes env pe in
-      let (Box_t_expr te2) = type_expr_list nodes env loc pel in
-      mk
-        (TE_pair (te1, te2))
-        (TY_nty (NTY_pair (nety_of_ty te1.texpr_ty loc, nety_of_ty te2.texpr_ty loc))) *)
 
 (* add a variable to a pattern *)
 let cons_patt var (Box_t_patt patt) =
@@ -295,15 +286,15 @@ let rec expr_of_patt : type a. a t_ne_patt -> a t_expr =
  fun patt ->
   match patt.tnepatt_desc with
   | TPNE_var v ->
-      { texpr_desc = TE_ident v; texpr_ty = TY_nty patt.tnepatt_type; texpr_loc = patt.tnepatt_loc }
+      { texpr_desc = TE_ident v; texpr_ty = patt.tnepatt_type; texpr_loc = patt.tnepatt_loc }
   | TPNE_cons (v, npatt) ->
       let nexpr = expr_of_patt npatt in
       {
         texpr_desc =
           TE_pair
-            ( { texpr_desc = TE_ident v; texpr_ty = ty_of_bty (snd v); texpr_loc = patt.tnepatt_loc },
+            ( { texpr_desc = TE_ident v; texpr_ty = NTY_bty (snd v); texpr_loc = patt.tnepatt_loc },
               nexpr );
-        texpr_ty = TY_nty patt.tnepatt_type;
+        texpr_ty = patt.tnepatt_type;
         texpr_loc = patt.tnepatt_loc;
       }
 
@@ -317,9 +308,9 @@ let unpack_pair : type a b.
  fun env n_locs n_equs te ->
   match te.texpr_desc with
   | TE_pair (te1, te2) -> (env, n_locs, n_equs, te1, te2)
-  | TE_app _ ->
+  | TE_app _ | TE_null_app _ ->
       (* we add an equation (tmp1, ..., tmpk) = f(args) and return (tmp1, ..., tmpk) *)
-      let (TY_nty nety) = te.texpr_ty in
+      let nety = te.texpr_ty in
       let env, n_locs, patt = make_patt env n_locs nety te.texpr_loc in
       let n_equs = TQ_eq (patt, te) :: n_equs in
       let (TPNE_cons (var, n_patt)) = patt.tnepatt_desc in
@@ -327,12 +318,8 @@ let unpack_pair : type a b.
       ( env,
         n_locs,
         n_equs,
-        { texpr_desc = TE_ident var; texpr_ty = ty_of_bty (snd var); texpr_loc = patt.tnepatt_loc },
+        { texpr_desc = TE_ident var; texpr_ty = NTY_bty (snd var); texpr_loc = patt.tnepatt_loc },
         expr_of_patt n_patt )
-  | TE_const c ->
-      (* this case is impossible, but we have to write it down to make ocaml understand it *)
-      begin match c with TC_nil _ -> . | _ -> .
-      end
   | _ -> . (* all other cases are impossible, as they cannot produce a a*b ty *)
 
 (* can be instancied with either eq or neq to simplify polymorphic equality handling *)
@@ -351,17 +338,16 @@ let rec handle_eq_neq_aux : type a.
     boxed_typed_var M.t * boxed_t_patt * t_equation list * bool t_expr =
  fun env n_locs n_equs te1 te2 prim rel ->
   let loc = te1.texpr_loc in
-  let mk desc = { texpr_desc = desc; texpr_ty = ty_of_bty BTY_bool; texpr_loc = loc } in
+  let mk desc = { texpr_desc = desc; texpr_ty = NTY_bty BTY_bool; texpr_loc = loc } in
   let mk_pair : type b c. b bty -> b t_expr -> c bty -> c t_expr -> (b * c) t_expr =
    fun bty1 e1 bty2 e2 ->
-    { texpr_desc = TE_pair (e1, e2); texpr_ty = ty_of_pair bty1 bty2; texpr_loc = loc }
+    { texpr_desc = TE_pair (e1, e2); texpr_ty = nty_of_pair bty1 bty2; texpr_loc = loc }
   in
   match te1.texpr_ty with
-  | TY_unit -> error loc UnexpectedUnit
-  | TY_nty (NTY_bty bty) ->
+  | NTY_bty bty ->
       (* if we have a bty, we simply return TE_app (eq/neq, pair(e1, e2)) *)
       (env, n_locs, n_equs, mk (TE_app (TYF_prim (prim.eq_prim bty), mk_pair bty te1 bty te2)))
-  | TY_nty (NTY_pair (bty, _)) ->
+  | NTY_pair (bty, _) ->
       let env, n_locs, n_equs, te1A, te1B = unpack_pair env n_locs n_equs te1 in
       let env, n_locs, n_equs, te2A, te2B = unpack_pair env n_locs n_equs te2 in
       let env, n_locs, n_equs, rest = handle_eq_neq_aux env n_locs n_equs te1B te2B prim rel in
@@ -385,9 +371,8 @@ let rec handle_poly_unary_prim_aux : type a.
   let loc = te.texpr_loc in
   let mk desc = { texpr_desc = desc; texpr_ty = te.texpr_ty; texpr_loc = loc } in
   match te.texpr_ty with
-  | TY_unit -> error loc UnexpectedUnit
-  | TY_nty (NTY_bty bty) -> (env, n_locs, n_equs, handler.poly_unary_prim bty te)
-  | TY_nty (NTY_pair (bty, _)) ->
+  | NTY_bty bty -> (env, n_locs, n_equs, handler.poly_unary_prim bty te)
+  | NTY_pair (bty, _) ->
       let env, n_locs, n_equs, teA, teB = unpack_pair env n_locs n_equs te in
       let env, n_locs, n_equs, rest = handle_poly_unary_prim_aux env n_locs n_equs handler teB in
       let first = handler.poly_unary_prim bty teA in
@@ -413,9 +398,8 @@ let rec handle_poly_prim_aux : type a.
   let loc = te1.texpr_loc in
   let mk desc = { texpr_desc = desc; texpr_ty = te1.texpr_ty; texpr_loc = loc } in
   match te1.texpr_ty with
-  | TY_unit -> error loc UnexpectedUnit
-  | TY_nty (NTY_bty bty) -> (env, n_locs, n_equs, handler.poly_prim bty te1 te2)
-  | TY_nty (NTY_pair (bty, _)) ->
+  | NTY_bty bty -> (env, n_locs, n_equs, handler.poly_prim bty te1 te2)
+  | NTY_pair (bty, _) ->
       let env, n_locs, n_equs, te1A, te1B = unpack_pair env n_locs n_equs te1 in
       let env, n_locs, n_equs, te2A, te2B = unpack_pair env n_locs n_equs te2 in
       let env, n_locs, n_equs, rest = handle_poly_prim_aux env n_locs n_equs handler te1B te2B in
@@ -441,29 +425,31 @@ let rec type_expr_list nodes env n_locs n_equs expr_l =
 and type_expr nodes env n_locs n_equs pexpr =
   let loc = pexpr.pexpr_loc in
   let mk : type a.
-      a t_expr_desc -> a ty -> boxed_typed_var M.t * boxed_t_patt * t_equation list * boxed_t_expr =
+      a t_expr_desc -> a nety -> boxed_typed_var M.t * boxed_t_patt * t_equation list * boxed_t_expr
+      =
    fun ted ty ->
     (env, n_locs, n_equs, Box_t_expr { texpr_desc = ted; texpr_ty = ty; texpr_loc = loc })
   in
-  let mk_simp : type a. a t_expr_desc -> a ty -> boxed_t_expr =
+  let mk_simp : type a. a t_expr_desc -> a nety -> boxed_t_expr =
    fun ted ty -> Box_t_expr { texpr_desc = ted; texpr_ty = ty; texpr_loc = loc }
   in
 
-  (* check that the expression has the input type of the function, and build a fun of the output type of the function *)
+  (* check that the expression has the input type of the function, and build an expr of the output type of the function *)
   let mk_fun : type a. a t_expr -> boxed_fun_spec -> string -> boxed_t_expr =
    (* we use the runtime description of the input & return types provided by the spec *)
    fun te (Box_fun_spec spec) str ->
-    let Refl = eq_ty_err te.texpr_ty spec.input_ty loc ("arguments of " ^ str) in
+    let Refl = eq_ty_err (TY_nty te.texpr_ty) spec.input_ty loc ("arguments of " ^ str) in
     Box_t_expr { texpr_desc = TE_app (spec.func, te); texpr_ty = spec.output_ty; texpr_loc = loc }
+  in
+  let mk_null_fun node =
+    let (TN_desc (_, output_patt, _)) = node.tn_desc in
+    Box_t_expr
+      { texpr_desc = TE_null_app node; texpr_ty = output_patt.tnepatt_type; texpr_loc = loc }
   in
 
   let mk_pair : type a b. a bty -> a t_expr -> b nety -> b t_expr -> (a * b) t_expr =
    fun bty1 e1 nety2 e2 ->
-    {
-      texpr_desc = TE_pair (e1, e2);
-      texpr_ty = TY_nty (NTY_pair (bty1, nety2));
-      texpr_loc = e1.texpr_loc;
-    }
+    { texpr_desc = TE_pair (e1, e2); texpr_ty = NTY_pair (bty1, nety2); texpr_loc = e1.texpr_loc }
   in
 
   let error_ err = error loc err in
@@ -478,8 +464,7 @@ and type_expr nodes env n_locs n_equs pexpr =
         Box_t_expr
           {
             texpr_desc = TE_pair (a, rest);
-            texpr_ty =
-              TY_nty (NTY_pair (bty_of_ty a.texpr_ty loc op_desc, nety_of_ty rest.texpr_ty loc));
+            texpr_ty = NTY_pair (bty_of_nety a.texpr_ty loc op_desc, rest.texpr_ty);
             texpr_loc = loc;
           }
   in
@@ -487,14 +472,14 @@ and type_expr nodes env n_locs n_equs pexpr =
   match pexpr.pexpr_desc with
   | PE_const c ->
       begin match c with
-      | PC_int i -> mk (TE_const (TC_int i)) (ty_of_bty BTY_int)
-      | PC_bool b -> mk (TE_const (TC_bool b)) (ty_of_bty BTY_bool)
-      | PC_real b -> mk (TE_const (TC_real b)) (ty_of_bty BTY_real)
+      | PC_int i -> mk (TE_const (TC_int i)) (NTY_bty BTY_int)
+      | PC_bool b -> mk (TE_const (TC_bool b)) (NTY_bty BTY_bool)
+      | PC_real b -> mk (TE_const (TC_real b)) (NTY_bty BTY_real)
       end
   | PE_ident name ->
       let (Box_typed_var var) = Gamma.find loc env name in
       let _, bty = var in
-      mk (TE_ident var) (ty_of_bty bty)
+      mk (TE_ident var) (NTY_bty bty)
   | PE_op (op, pel) ->
       (* we could also provide handle polymorphism in a general way, as a fun extension of the project, but since here it's only a couple of primitives (eq, neq, if and clock) we can do it by hand *)
       (* note that we reject here expressions theoretically valid but which cannot be parsed such as e.g. PE_op (Op_lt, cond, PE_app(f, ...))) if f returns a pair, which would choose between the two return values of f. this should not matter in practice (even if the syntax was updated, typing would just reject this code, which is anyway kind of weird) *)
@@ -513,7 +498,7 @@ and type_expr nodes env n_locs n_equs pexpr =
       let get_arg_bty () =
         if arg_list = [] then error_ (InvalidArity 2);
         let (Box_t_expr e) = List.hd arg_list in
-        Box_bty (bty_of_ty e.texpr_ty loc op_desc)
+        Box_bty (bty_of_nety e.texpr_ty loc op_desc)
       in
 
       let handle_eq_neq prim rel =
@@ -521,7 +506,7 @@ and type_expr nodes env n_locs n_equs pexpr =
           match arg_list with [ te1; te2 ] -> (te1, te2) | _ -> error_ (InvalidArity 2)
         in
         (* both arguments should have the same type *)
-        let Refl = eq_ty_err te1.texpr_ty te2.texpr_ty loc op_desc in
+        let Refl = eq_nety_err te1.texpr_ty te2.texpr_ty loc op_desc in
         let env, n_locs, n_equs, expr = handle_eq_neq_aux env n_locs n_equs te1 te2 prim rel in
         (env, n_locs, n_equs, Box_t_expr expr)
       in
@@ -564,17 +549,13 @@ and type_expr nodes env n_locs n_equs pexpr =
             | _ -> error_ (InvalidArity 3)
           in
           (* first argument must be bool, 2nd and 3rd should have the same type *)
-          let Refl = eq_ty_err cond.texpr_ty (ty_of_bty BTY_bool) loc op_desc in
-          let Refl = eq_ty_err te1.texpr_ty te2.texpr_ty loc op_desc in
+          let Refl = eq_nety_err cond.texpr_ty (NTY_bty BTY_bool) loc op_desc in
+          let Refl = eq_nety_err te1.texpr_ty te2.texpr_ty loc op_desc in
           let mk_if bty e1 e2 =
             let arg =
               mk_pair BTY_bool cond (NTY_pair (bty, NTY_bty bty)) (mk_pair bty e1 (NTY_bty bty) e2)
             in
-            {
-              texpr_desc = TE_app (TYF_prim TYP_if, arg);
-              texpr_ty = ty_of_bty bty;
-              texpr_loc = loc;
-            }
+            { texpr_desc = TE_app (TYF_prim TYP_if, arg); texpr_ty = NTY_bty bty; texpr_loc = loc }
           in
           handle_poly_prim env n_locs n_equs { poly_prim = mk_if } te1 te2
       end
@@ -602,46 +583,45 @@ and type_expr nodes env n_locs n_equs pexpr =
             {
               func = TYF_node node;
               input_ty = intput_patt.tpatt_type;
-              output_ty = TY_nty output_patt.tnepatt_type;
+              output_ty = output_patt.tnepatt_type;
             }
         in
         (* compact all arguments in one single tuple *)
         let rec build_arg = function
-          | [] -> mk_simp TE_unit TY_unit
+          | [] -> error_ UnexpectedUnit
           | [ a ] -> a
           | Box_t_expr a :: rest ->
               let (Box_t_expr expr) = build_arg rest in
               mk_simp
                 (TE_pair (a, expr))
-                (TY_nty
-                   (NTY_pair (bty_of_ty a.texpr_ty loc node_name, nety_of_ty expr.texpr_ty loc)))
+                (NTY_pair (bty_of_nety a.texpr_ty loc node_name, expr.texpr_ty))
         in
-        let (Box_t_expr arg) = build_arg arg_list in
-        (env, n_locs, n_equs, mk_fun arg node_spec node_name)
+        begin match intput_patt.tpatt_desc with
+        | TP_patt _ ->
+            let (Box_t_expr arg) = build_arg arg_list in
+            (env, n_locs, n_equs, mk_fun arg node_spec node_name)
+        | TP_unit -> (env, n_locs, n_equs, mk_null_fun node)
+        end
   | PE_arrow (pe1, pe2) ->
       let env, n_locs, n_equs, Box_t_expr te1 = type_expr nodes env n_locs n_equs pe1 in
       let env, n_locs, n_equs, Box_t_expr te2 = type_expr nodes env n_locs n_equs pe2 in
-      let Refl = eq_ty_err te1.texpr_ty te2.texpr_ty loc "operator arrow" in
+      let Refl = eq_nety_err te1.texpr_ty te2.texpr_ty loc "operator arrow" in
       let mk_arrow bty e1 e2 =
         let arg = mk_pair bty e1 (NTY_bty bty) e2 in
-        { texpr_desc = TE_app (TYF_prim TYP_arrow, arg); texpr_ty = ty_of_bty bty; texpr_loc = loc }
+        { texpr_desc = TE_app (TYF_prim TYP_arrow, arg); texpr_ty = NTY_bty bty; texpr_loc = loc }
       in
       handle_poly_prim env n_locs n_equs { poly_prim = mk_arrow } te1 te2
   | PE_pre pe ->
       let env, n_locs, n_equs, Box_t_expr te = type_expr nodes env n_locs n_equs pe in
       let mk_pre bty e =
-        {
-          texpr_desc = TE_app (TYF_prim (TYP_pre bty), e);
-          texpr_ty = ty_of_bty bty;
-          texpr_loc = loc;
-        }
+        { texpr_desc = TE_app (TYF_prim (TYP_pre bty), e); texpr_ty = NTY_bty bty; texpr_loc = loc }
       in
       handle_poly_unary_prim env n_locs n_equs { poly_unary_prim = mk_pre } te
   | PE_tuple el ->
       (* we build the canonical representation : NTY_pair (e1, NTY_pair (e2, NTY_pair ...)) *)
       (* without adding a unit at the end, unless the list is empty *)
       let rec handle env n_locs n_equs = function
-        | [] -> (env, n_locs, n_equs, mk_simp TE_unit TY_unit)
+        | [] -> error_ UnexpectedUnit
         | [ pe ] -> type_expr nodes env n_locs n_equs pe
         | pe :: pel ->
             let env, n_locs, n_equs, Box_t_expr e = type_expr nodes env n_locs n_equs pe in
@@ -650,9 +630,7 @@ and type_expr nodes env n_locs n_equs pexpr =
             ( env,
               n_locs,
               n_equs,
-              mk_simp
-                (TE_pair (e, el))
-                (TY_nty (NTY_pair (bty_of_ty e.texpr_ty loc "tuple", nety_of_ty el.texpr_ty loc)))
+              mk_simp (TE_pair (e, el)) (NTY_pair (bty_of_nety e.texpr_ty loc "tuple", el.texpr_ty))
             )
       in
       handle env n_locs n_equs el
@@ -664,7 +642,7 @@ and type_expr nodes env n_locs n_equs pexpr =
       let mk_when bty e =
         {
           texpr_desc = TE_app (TYF_prim (TYP_when (var, b)), e);
-          texpr_ty = ty_of_bty bty;
+          texpr_ty = NTY_bty bty;
           texpr_loc = loc;
         }
       in
@@ -675,7 +653,7 @@ and type_expr nodes env n_locs n_equs pexpr =
       let Refl = eq_bty_err (snd var) BTY_bool loc "operator merge" in
       let env, n_locs, n_equs, Box_t_expr te1 = type_expr nodes env n_locs n_equs pe1 in
       let env, n_locs, n_equs, Box_t_expr te2 = type_expr nodes env n_locs n_equs pe2 in
-      let Refl = eq_ty_err te1.texpr_ty te2.texpr_ty loc "operator merge" in
+      let Refl = eq_nety_err te1.texpr_ty te2.texpr_ty loc "operator merge" in
       if b1 = b2 then error_ (InvalidMerge (b1, b2));
       let swap = b2 in
       (* we have to swap if (b1, b2) = (false, true) *)
@@ -685,7 +663,7 @@ and type_expr nodes env n_locs n_equs pexpr =
         in
         {
           texpr_desc = TE_app (TYF_prim (TYP_merge var), arg);
-          texpr_ty = ty_of_bty bty;
+          texpr_ty = NTY_bty bty;
           texpr_loc = loc;
         }
       in
@@ -693,10 +671,10 @@ and type_expr nodes env n_locs n_equs pexpr =
   | PE_fby (pe1, pe2) ->
       let env, n_locs, n_equs, Box_t_expr te1 = type_expr nodes env n_locs n_equs pe1 in
       let env, n_locs, n_equs, Box_t_expr te2 = type_expr nodes env n_locs n_equs pe2 in
-      let Refl = eq_ty_err te1.texpr_ty te2.texpr_ty loc "operator fby" in
+      let Refl = eq_nety_err te1.texpr_ty te2.texpr_ty loc "operator fby" in
       let mk_fby bty e1 e2 =
         let arg = mk_pair bty e1 (NTY_bty bty) e2 in
-        { texpr_desc = TE_app (TYF_prim TYP_fby, arg); texpr_ty = ty_of_bty bty; texpr_loc = loc }
+        { texpr_desc = TE_app (TYF_prim TYP_fby, arg); texpr_ty = NTY_bty bty; texpr_loc = loc }
       in
       handle_poly_prim env n_locs n_equs { poly_prim = mk_fby } te1 te2
 
@@ -729,7 +707,7 @@ let type_ppatt env patt =
 let type_equation nodes env n_locs equs eq =
   let (Box_t_ne_patt patt) = type_ppatt env eq.peq_patt in
   let env, n_locs, n_equs, Box_t_expr expr = type_expr nodes env n_locs equs eq.peq_expr in
-  let Refl = eq_ty_err expr.texpr_ty (TY_nty patt.tnepatt_type) patt.tnepatt_loc "equation" in
+  let Refl = eq_nety_err expr.texpr_ty patt.tnepatt_type patt.tnepatt_loc "equation" in
   (env, n_locs, TQ_eq (patt, expr) :: n_equs)
 
 let build_var env loc name pty =

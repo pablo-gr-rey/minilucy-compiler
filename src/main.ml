@@ -7,6 +7,7 @@ open Lexer
 let usage = "usage: " ^ Sys.argv.(0) ^ " [options] file.lus main"
 let parse_only = ref false
 let type_only = ref false
+let exp_only = ref false
 let norm_only = ref false
 let sched_only = ref false
 let simpl_only = ref false
@@ -24,6 +25,7 @@ let spec =
   [
     ("-parse-only", Arg.Set parse_only, "  stops after parsing");
     ("-type-only", Arg.Set type_only, "  stops after typing");
+    ("-exp-only", Arg.Set exp_only, "  stops after expansion");
     ("-norm-only", Arg.Set norm_only, "  stops after normalization");
     ("-sched-only", Arg.Set sched_only, "  stops after scheduling");
     ("-simpl-only", Arg.Set simpl_only, "  stops after simplifying dataflow");
@@ -108,7 +110,14 @@ let () =
     end;
     if !type_only then exit 0;
 
-    let _ = Expanded_ast_printer.print_eexpr in
+    let et = Expansion.expand_nodes ft in
+    if !verbose then begin
+      Format.printf "/**************************************/@.";
+      Format.printf "/* Expanded ast                       */@.";
+      Format.printf "/**************************************/@.";
+      Expanded_ast_printer.print_enode_list_std et
+    end;
+    if !exp_only then exit 0;
 
     (* let nt = Norm.norm_file ft in
     if !verbose then begin

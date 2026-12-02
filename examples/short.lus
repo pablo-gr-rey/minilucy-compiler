@@ -142,7 +142,7 @@ tel;
 node poly(a, b: int) returns (c, d, e: int; f: real);
 var g, h: int; j: bool;
 let
-    (c, d) = if (a > 0) then (test_int(a, b), test_int(b, a)) else test2(b < 0);
+    (c, d) = if (a > 0) then (test_int(a, b), tt()) else test2(b < 0);
     j = ((a, b, g) = (b, a, g)) and ((a, b, a, h) <> (b, a, b, h));
     (e, f) = merge j (false -> (test_int(b, a), real_of_int(b))) (true -> i_r(not j));
     (g, h) = test2(true) fby test2(false);

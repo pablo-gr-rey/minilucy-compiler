@@ -1,5 +1,7 @@
 type location = Lexing.position * Lexing.position
 
+let dummy_loc = (Lexing.dummy_pos, Lexing.dummy_pos)
+
 let set_file, report_loc =
   let file = ref "" in
   let set_file s = file := s in
