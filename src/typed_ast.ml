@@ -46,8 +46,6 @@ and _ const =
   | TC_nil_bool : bool const
   | TC_nil_real : float const
 
-and t_clock = TC_base | TC_when of t_clock * Ident.t | TC_whennot of t_clock * Ident.t
-
 (* now, primitives are very elegantly described, and are only described here instead of partly in typing, normalization, conversion, etc... and types match by construction *)
 and (_, _) typed_prim =
   (* unop *)
@@ -86,12 +84,10 @@ and (_, _) typed_prim =
   | TYP_arrow : ('a * 'a, 'a) typed_prim
   | TYP_fby : ('a * 'a, 'a) typed_prim
   | TYP_pre : 'a bty -> ('a, 'a) typed_prim
-    (* we must take a 'a bty, otherwise we could build e.g. pre(int*int -> int*int) (for the other primitives, this is not possible) *)
-  | TYP_when : bool typed_var * bool -> ('a, 'a) typed_prim
-  (* we can even make sure that the when & merge are on boolean variables :) true = when; false = when not *)
-  | TYP_merge :
-      bool typed_var
-      -> ('a * 'a, 'a) typed_prim (* merge var (true => e1) (false => e2) *)
+    (* we must take a 'a bty, otherwise we could build e.g. pre(int*int -> int*int) (same for when) *)
+  | TYP_when : bool * 'a bty -> (bool * 'a, 'a) typed_prim (* true = when; false = when not *)
+  (* we no longer force the first argument to be an ident, as anyway this will be expanded if necessary *)
+  | TYP_merge : (bool * ('a * 'a), 'a) typed_prim (* merge var (true => e1) (false => e2) *)
 
 and (_, _) typed_func =
   (* a function is either a node or a primitive *)

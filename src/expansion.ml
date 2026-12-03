@@ -33,16 +33,16 @@ let bty_of_const : type a. a const -> a bty = function
 (* when we build a function call, we have to get the e_node from the corresponding t_node *)
 (* this map t_node.id -> e_node. the issue is that I do not see how to easily ensure that this map maintain type (e.g. that it maps a ('a, 'b) t_node to a ('a, 'b) e_node) *)
 (* (the only way I see without re-implementing stdlib map is to maintain a list of boxed ('a, 'b) t_node * ('a, 'b) e_node) and search linearly for a map; there are some libraries e.g. gmap which provide this feature, but it is essentially maintaining the invariant and asserting false if it is broken, so this is the same as raising errors myself) *)
-module NMap = Map.Make (Ident)
+module IMap = Map.Make (Ident)
 
 (* from a list of locals, list of equations, and expression, build an expression with the same type made only of idents, possibly adding new locals and equations *)
 (* this preserves typing! *)
 let rec convert_expr : type a.
     boxed_t_patt ->
     e_equation list ->
-    boxed_e_node NMap.t ->
+    boxed_e_node IMap.t ->
     a t_expr ->
-    boxed_t_patt * e_equation list * boxed_e_node NMap.t * a t_ne_patt =
+    boxed_t_patt * e_equation list * boxed_e_node IMap.t * a t_ne_patt =
  fun n_locs n_equs node_map te ->
   let ty = te.texpr_ty in
   (* build a new var, assign it to the expression, and returns it *)
@@ -106,9 +106,9 @@ let rec convert_expr : type a.
 and expand_expr : type a.
     boxed_t_patt ->
     e_equation list ->
-    boxed_e_node NMap.t ->
+    boxed_e_node IMap.t ->
     a t_expr ->
-    boxed_t_patt * e_equation list * boxed_e_node NMap.t * a e_expr =
+    boxed_t_patt * e_equation list * boxed_e_node IMap.t * a e_expr =
  fun n_locs n_equs node_map te ->
   let ty = te.texpr_ty in
   let mk_expr eed = { eexpr_desc = eed; eexpr_ty = ty; eexpr_loc = te.texpr_loc } in
@@ -146,12 +146,12 @@ and expand_expr : type a.
 
 (* we are essentially memoizing the nodes we have already constructed. note that currently, at typing phase, all nodes must refer to previously typed node, so when we look up a node it should already exist. but in the future, it might be interesting to allow calls to nodes defined further down, as long as there is no cycle. *)
 and get_enode : type a b.
-    boxed_e_node NMap.t -> (a, b) t_node -> boxed_e_node NMap.t * (a, b) e_node =
+    boxed_e_node IMap.t -> (a, b) t_node -> boxed_e_node IMap.t * (a, b) e_node =
  fun node_map node ->
-  match NMap.find_opt node.tn_name node_map with
+  match IMap.find_opt node.tn_name node_map with
   | None ->
       let node_map, enode = expand_node node_map node in
-      (NMap.add node.tn_name (Box_e_node enode) node_map, enode)
+      (IMap.add node.tn_name (Box_e_node enode) node_map, enode)
   | Some (Box_e_node enode) -> (
       (* by construction, these nodes have the same type, but I'm not sure how to maintain this invariant in node_map *)
       let (TN_desc (t_in, t_out, _)) = node.tn_desc in
@@ -169,7 +169,7 @@ and expand_eq n_locs n_equs node_map (TQ_eq (patt, expr)) =
 
 (* this preserves typing! *)
 and expand_node : type a b.
-    boxed_e_node NMap.t -> (a, b) t_node -> boxed_e_node NMap.t * (a, b) e_node =
+    boxed_e_node IMap.t -> (a, b) t_node -> boxed_e_node IMap.t * (a, b) e_node =
  fun node_map node ->
   let (TN_desc (input, output, locs)) = node.tn_desc in
   let Box_t_patt n_locs, n_equs, node_map =
@@ -189,8 +189,8 @@ let expand_nodes node_list =
   let _, node_list =
     List.fold_left
       (fun (node_map, node_list) (Box_t_node node) ->
-        let node_map, enode = expand_node node_map node in
+        let node_map, enode = get_enode node_map node in
         (node_map, Box_e_node enode :: node_list))
-      (NMap.empty, []) node_list
+      (IMap.empty, []) node_list
   in
   List.rev node_list

@@ -97,8 +97,6 @@ let report fmt = function
   | DefinedTwice x -> fprintf fmt "variable %a defined in several equations" Ident.print_full x
   | Other s -> fprintf fmt "%s" s
 
-type io = Vinput | Voutput | Vlocal
-
 (* env for the variables *)
 module Gamma = struct
   type t = boxed_typed_var M.t
@@ -219,8 +217,10 @@ module Prims = struct
   let arrow_spec bty = box TYP_arrow (ty_of_pair bty bty) (NTY_bty bty)
   let fby_spec bty = box TYP_fby (ty_of_pair bty bty) (NTY_bty bty)
   let pre_spec bty = box (TYP_pre bty) (ty_of_bty bty) (NTY_bty bty)
-  let when_spec var b bty = box (TYP_when (var, b)) (ty_of_bty bty) (NTY_bty bty)
-  let merge_spec var bty = box (TYP_merge var) (ty_of_pair bty bty) (NTY_bty bty)
+  let when_spec b bty = box (TYP_when (b, bty)) (ty_of_pair BTY_bool bty) (NTY_bty bty)
+
+  let merge_spec bty =
+    box TYP_merge (TY_nty (NTY_pair (BTY_bool, nty_of_pair bty bty))) (NTY_bty bty)
 end
 
 (* add a variable to a pattern *)
@@ -638,10 +638,18 @@ and type_expr nodes env n_locs n_equs pexpr =
       (* thanks to GADTs, this is very quick and we get a nicely typed AST! *)
       let (Box_typed_var var) = Gamma.find loc env name in
       let Refl = eq_bty_err (snd var) BTY_bool loc "operator when" in
+      let var_expr = { texpr_desc = TE_ident var; texpr_ty = NTY_bty BTY_bool; texpr_loc = loc } in
       let env, n_locs, n_equs, Box_t_expr te = type_expr nodes env n_locs n_equs pe in
       let mk_when bty e =
+        let arg =
+          {
+            texpr_desc = TE_pair (var_expr, e);
+            texpr_ty = NTY_pair (BTY_bool, e.texpr_ty);
+            texpr_loc = e.texpr_loc;
+          }
+        in
         {
-          texpr_desc = TE_app (TYF_prim (TYP_when (var, b)), e);
+          texpr_desc = TE_app (TYF_prim (TYP_when (b, bty)), arg);
           texpr_ty = NTY_bty bty;
           texpr_loc = loc;
         }
@@ -651,6 +659,7 @@ and type_expr nodes env n_locs n_equs pexpr =
       (* merge x (b1 -> e, ..., e) (b2 -> e, ..., e) *)
       let (Box_typed_var var) = Gamma.find loc env name in
       let Refl = eq_bty_err (snd var) BTY_bool loc "operator merge" in
+      let var_expr = { texpr_desc = TE_ident var; texpr_ty = NTY_bty BTY_bool; texpr_loc = loc } in
       let env, n_locs, n_equs, Box_t_expr te1 = type_expr nodes env n_locs n_equs pe1 in
       let env, n_locs, n_equs, Box_t_expr te2 = type_expr nodes env n_locs n_equs pe2 in
       let Refl = eq_nety_err te1.texpr_ty te2.texpr_ty loc "operator merge" in
@@ -661,8 +670,15 @@ and type_expr nodes env n_locs n_equs pexpr =
         let arg =
           if swap then mk_pair bty e2 (NTY_bty bty) e1 else mk_pair bty e1 (NTY_bty bty) e2
         in
+        let full_arg =
+          {
+            texpr_desc = TE_pair (var_expr, arg);
+            texpr_ty = NTY_pair (BTY_bool, arg.texpr_ty);
+            texpr_loc = arg.texpr_loc;
+          }
+        in
         {
-          texpr_desc = TE_app (TYF_prim (TYP_merge var), arg);
+          texpr_desc = TE_app (TYF_prim TYP_merge, full_arg);
           texpr_ty = NTY_bty bty;
           texpr_loc = loc;
         }

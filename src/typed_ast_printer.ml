@@ -179,9 +179,9 @@ let prim_name : type a b. (a, b) typed_prim -> string = function
   | TYP_arrow -> "arrow"
   | TYP_fby -> "fby"
   | TYP_pre _ -> "pre"
-  | TYP_when ((id, _), true) -> "when{" ^ Ident.get_full id ^ "}"
-  | TYP_when ((id, _), false) -> "when{not " ^ Ident.get_full id ^ "}"
-  | TYP_merge (id, _) -> "merge{" ^ Ident.get_full id ^ "}"
+  | TYP_when (true, _) -> "when"
+  | TYP_when (false, _) -> "whenot"
+  | TYP_merge -> "merge"
 
 let is_pair : type a. a t_expr_desc -> bool = function TE_pair _ -> true | _ -> false
 

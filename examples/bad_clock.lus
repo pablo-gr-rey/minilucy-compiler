@@ -1,0 +1,34 @@
+-- node loc_escape(a: int) returns (b: int);
+-- var c: bool;
+-- let
+--     c = a > 0;
+--     b = a when c;
+-- tel;
+
+-- node out_escape(a: int) returns (b: int; c: bool);
+-- let
+--     c = a > 0;
+--     b = a when c;
+-- tel;
+
+node whe_n(c: bool; a: int) returns (b: int);
+let
+    b = a when c;
+tel;
+
+-- node cyclic(a: int; c: bool) returns (b: int);
+-- let
+--    b = a + whe_n(c, a);
+-- tel;
+
+-- node mismatch1(a: int; c: bool) returns (b, d, e: int);
+-- let
+--     b = a when c;
+--     e = a when not c;
+--     d = b + e;
+-- tel;
+
+-- node mismatch2(a: int; c1: bool; c2: bool) returns (b: int);
+-- let
+--     b = (a when c1) + (a when c2);
+-- tel;

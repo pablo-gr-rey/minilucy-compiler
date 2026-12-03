@@ -4,10 +4,10 @@ let
 tel;
 
 node pair() returns (a, b: int);
-var c: real;
+var c: int;
 let
     (a, b) = (1, 2 + 3);
-    c = -. 2.4;
+    c = a + 2;
 tel;
 
 node quatro(a, b, c, d: int) returns (e: int);
@@ -54,13 +54,15 @@ let
     y = x+(1 when c);
 tel;
 
-node testA2() returns (c: bool; x: int);
-var d: bool; y: int;
-let
-    (d, y) = testA1(c, x);
-    c = true fby d;
-    x = 1 fby y;
-tel;
+-- node testA2() returns (c: bool; x: int);
+-- var d: bool; y: int;
+-- let
+--     (d, y) = testA1(c, x);
+--     c = true fby d;
+--     -- x = 1 fby y      -- existential clock
+--     -- x = merge c (true -> 1 fby y) (false -> 3);  -- cyclic clock
+--     x = 4;
+-- tel;
 
 node idiot() returns (a: int);
 let
@@ -124,7 +126,7 @@ let
   n = if rest then ini else ((0 fby n) + inc);
 tel
 
-node several(c: bool; x1: int when not c; x2: int when c) returns (y1, y2: int);
+node several(c: bool; x1, x2: int) returns (y1, y2: int);
 let
     (y1, y2) = (x1, x2) fby (x1+1, x2+1);
 tel;
@@ -142,8 +144,9 @@ tel;
 node poly(a, b: int) returns (c, d, e: int; f: real);
 var g, h: int; j: bool;
 let
+    (g, h) = (test2(true)) fby (test2(false));
     (c, d) = if (a > 0) then (test_int(a, b), tt()) else test2(b < 0);
     j = ((a, b, g) = (b, a, g)) and ((a, b, a, h) <> (b, a, b, h));
-    (e, f) = merge j (false -> (test_int(b, a), real_of_int(b))) (true -> i_r(not j));
-    (g, h) = test2(true) fby test2(false);
+    -- (e, f) = merge j (false -> (test_int(b when not j, a when not j), real_of_int(b when not j))) (true -> i_r(not j when j));
+        (e, f) = merge j (false -> (test_int(b when not j, a when not j), 2.3 when not j)) (true -> i_r(not j when j));
 tel;
