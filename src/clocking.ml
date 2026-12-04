@@ -5,6 +5,7 @@ open Asttypes
 open Typed_ast
 open Expanded_ast
 open Clocked_ast
+open Typed_ast_printer
 open Format
 
 type error =
@@ -15,6 +16,7 @@ type error =
   | LocalVarEscape of Ident.t * Ident.t
   | OutputVarEscape of Ident.t * Ident.t
   | ArbitraryClock of Ident.t
+  | TestFailure of Ident.t * string
   | Other of string
 
 exception Error of location * error
@@ -66,6 +68,8 @@ let report fmt = function
          be instantiated arbitrarily by any caller. this likely means that some temporary \
          variables do not interact with the input & output variables"
         Ident.print_full id
+  | TestFailure (id, str) ->
+      fprintf fmt "internal well-clockedness test failed for node %a: %s" Ident.print_full id str
   | Other s -> fprintf fmt "internal error in clock inference: %s" s
 
 let error loc e = raise (Error (loc, e))
@@ -202,6 +206,20 @@ module VarEnv = struct
            | _ -> ());
         CKA_on (res_ck', b, io, iArg)
 end
+
+let rec nth_cnepatt : type a. int -> a c_ne_patt -> location -> boxed_typed_var =
+ fun n patt loc ->
+  match (n, patt.cnepatt_desc) with
+  | 0, CPNE_var (v, _) -> Box_typed_var v
+  | 0, CPNE_cons (v, _, _) -> Box_typed_var v
+  | m, CPNE_cons (_, _, npatt) -> nth_cnepatt (m - 1) npatt loc
+  | _ -> error loc (IncoherentSignature "internal error in nth_cnepatt: invalid argument index")
+
+let nth_cpatt : type a. int -> a c_patt -> location -> boxed_typed_var =
+ fun n patt loc ->
+  match patt.cpatt_desc with
+  | CP_unit -> error loc (IncoherentSignature "internal error: nth_patt with unit pattern")
+  | CP_patt nep -> nth_cnepatt n nep loc
 
 let rec nth_tnepatt : type a. int -> a t_ne_patt -> location -> boxed_typed_var =
  fun n patt loc ->
@@ -650,6 +668,180 @@ and clock_node : type a b.
 
   (node_map, c_node)
 
+(* functions to check that expressions are well-clocked *)
+let check_node_clock (Box_c_node cnode) =
+  let (CF_desc (input, output, temp, n_gen_clock)) = cnode.cn_desc in
+  let loc = cnode.cn_loc in
+  let error loc fmt = Format.kasprintf (fun s -> error loc (TestFailure (cnode.cn_name, s))) fmt in
+
+  (* convert arg_clock -> clock (instanciate with the fresh function's clocks) *)
+  let unbox_bool : boxed_typed_var -> bool typed_var =
+   fun (Box_typed_var (id, bty)) ->
+    match eq_bty bty BTY_bool with
+    | Some Refl -> (id, bty)
+    | None ->
+        error loc "clock signature refers to non-boolean argument %a (type %a) in `on` expression"
+          Ident.print_full id print_bty bty
+  in
+
+  let rec convert_clock = function
+    | CKA_var var ->
+        if var >= 0 && var < n_gen_clock then CK_var var
+        else
+          error loc "clock signature refers to clock number %d outside of range [0, %d]" var
+            (n_gen_clock - 1)
+    | CKA_on (ck, b, Vinput, iArg) ->
+        CK_on (convert_clock ck, b, unbox_bool (nth_cpatt iArg input loc))
+    | CKA_on (ck, b, Voutput, iArg) ->
+        CK_on (convert_clock ck, b, unbox_bool (nth_cnepatt iArg output loc))
+    | CKA_on (ck, b, Vlocal, iArg) ->
+        CK_on (convert_clock ck, b, unbox_bool (nth_cpatt iArg temp loc))
+  in
+
+  (* we keep an environment variables -> clock *)
+  let rec add_cnepatt : type a. clock VMap.t -> a c_ne_patt -> clock VMap.t =
+   fun vclocks patt ->
+    match patt.cnepatt_desc with
+    | CPNE_var ((id, _), ck) -> VMap.add id (convert_clock ck) vclocks
+    | CPNE_cons ((id, _), ck, rest) -> add_cnepatt (VMap.add id (convert_clock ck) vclocks) rest
+  in
+  let add_cpatt : type a. clock VMap.t -> a c_patt -> clock VMap.t =
+   fun vclocks patt ->
+    match patt.cpatt_desc with CP_unit -> vclocks | CP_patt nep -> add_cnepatt vclocks nep
+  in
+
+  let var_cks = add_cpatt VMap.empty input in
+  let var_cks = add_cnepatt var_cks output in
+  let var_cks = add_cpatt var_cks temp in
+
+  let find_clock id =
+    match VMap.find_opt id var_cks with
+    | None -> error loc "variable %a does not appear in function signature" Ident.print_full id
+    | Some ck -> ck
+  in
+
+  (* check that two clocks are equal *)
+  let assert_ck_eq c1 c2 loc =
+    if c1 <> c2 then error loc "got clock %a, but expected %a" print_clock c1 print_clock c2
+  in
+  let rec assert_nec_eq : type a b. a neclocks -> b neclocks -> location -> unit =
+   fun nec1 nec2 loc ->
+    match (nec1, nec2) with
+    | NECK_ck ck1, NECK_ck ck2 -> assert_ck_eq ck1 ck2 loc
+    | NECK_pair (ck1, ne1), NECK_pair (ck2, ne2) ->
+        assert_ck_eq ck1 ck2 loc;
+        assert_nec_eq ne1 ne2 loc
+    | _ -> error loc "mismatch between clock lengths"
+  in
+
+  (* check that an expression is well-clocked (i.e. that its cexpr_clock is coherent with its argument) *)
+  let rec check_expr : type a. a c_expr -> unit =
+   fun ce ->
+    let loc = ce.cexpr_loc in
+    match (ce.cexpr_desc, ce.cexpr_clock) with
+    | CE_const _, _ -> ()
+    | CE_ident (id, _), NEC_shape (NECK_ck ck, _) -> assert_ck_eq (find_clock id) ck loc
+    | CE_pair (ce1, ce2), NEC_shape (NECK_pair (ck1, ck2), _) ->
+        check_expr ce1;
+        check_expr ce2;
+        let ck1' =
+          match (ce1.cexpr_clock, ce.cexpr_ty) with
+          | NEC_shape (NECK_ck ck1', _), _ -> ck1'
+          | NEC_shape (NECK_pair _, _), NTY_bty _ -> .
+          | _ -> .
+        in
+        let (NEC_shape (ck2', _)) = ce2.cexpr_clock in
+        assert_ck_eq ck1' ck1 loc;
+        assert_nec_eq ck2' ck2 loc
+    | CE_pair (_, _), NEC_shape (NECK_ck _, Shape_bty _) -> .
+    | CE_app (func, args, insts), expr_cks ->
+        (* this is the knot of the verification *)
+        (* we have to check that the input arguments have the same clock as the function signature instancied with the given insts, and that the output instancied has the clock type of the expression *)
+        let CF_desc (f_input, f_output, _, n_cks), func_name =
+          match func with
+          | CTYF_node node -> (node.cn_desc, "node " ^ node.cn_name.name)
+          | CTYF_prim prim -> (prim.cp_desc, "prim " ^ Typed_ast_printer.prim_name prim.cp_prim)
+        in
+        let insts_arr = Array.of_list insts in
+        if Array.length insts_arr <> n_cks then
+          error loc "%s expects %d clock variables, but was instantiated with %d" func_name n_cks
+            (Array.length insts_arr);
+
+        let rec inst_clock = function
+          | CKA_var n_inst ->
+              if n_inst >= 0 && n_inst < n_cks then insts_arr.(n_inst)
+              else
+                error loc "signature of %s refers to clock number %d outside of range [0, %d]"
+                  func_name n_inst (n_cks - 1)
+          | CKA_on (ck, b, Vinput, iArg) ->
+              CK_on (inst_clock ck, b, unbox_bool (nth_tpatt iArg args loc))
+          | CKA_on (_, _, Voutput, _) ->
+              error loc "signature of %s refers to output variable" func_name
+          | CKA_on (_, _, Vlocal, _) ->
+              error loc "signature of %s refers to local variable" func_name
+        in
+
+        let rec check_nepatt : type a. a t_ne_patt -> a c_ne_patt -> unit =
+         fun tnp cnp ->
+          match (tnp.tnepatt_desc, cnp.cnepatt_desc) with
+          | TPNE_var (id, _), CPNE_var (_, cka) ->
+              assert_ck_eq (inst_clock cka) (find_clock id) tnp.tnepatt_loc
+          | TPNE_cons ((id, _), tnp'), CPNE_cons (_, cka, cnp') ->
+              assert_ck_eq (inst_clock cka) (find_clock id) tnp.tnepatt_loc;
+              check_nepatt tnp' cnp'
+          | _ -> .
+        in
+        let check_patt : type a. a t_patt -> a c_patt -> unit =
+         fun tp cp ->
+          match (tp.tpatt_desc, cp.cpatt_desc) with
+          | TP_unit, CP_unit -> ()
+          | TP_patt tnp, CP_patt cnp -> check_nepatt tnp cnp
+          | TP_unit, CP_patt { cnepatt_type = NTY_bty _; _ } -> .
+          | TP_patt { tnepatt_type = NTY_bty _; _ }, CP_unit -> .
+        in
+
+        (* the clocks of the arguments must correspond to the clocks of the input signature instanciated with the given clocks *)
+        check_patt args f_input;
+
+        let rec check_nep_output : type a. a neclocks_shape -> a c_ne_patt -> unit =
+         fun nec cne ->
+          match (nec, cne.cnepatt_desc) with
+          | NEC_shape (NECK_ck ck, _), CPNE_var (_, cka) ->
+              assert_ck_eq (inst_clock cka) ck cne.cnepatt_loc
+          | NEC_shape (NECK_pair (ck, nec'), Shape_pair (_, proof)), CPNE_cons (_, cka, cne') ->
+              assert_ck_eq (inst_clock cka) ck cne.cnepatt_loc;
+              check_nep_output (NEC_shape (nec', proof)) cne'
+          | NEC_shape (_, Shape_bty _), _ -> .
+          | _ -> .
+        in
+
+        (* the clock of the full func call expression correspond to the output signature instanciated with the given clocks *)
+        check_nep_output expr_cks f_output
+    | _ -> .
+  in
+
+  let check_eq (CQ_eq (patt, expr)) =
+    (* check that the expression is well-clocked *)
+    check_expr expr;
+
+    (* check that the left-hand side and right-hand side have the same clocks *)
+    let rec check_patt : type a. a t_ne_patt -> a neclocks_shape -> unit =
+     fun tne nec ->
+      match (tne.tnepatt_desc, nec) with
+      | TPNE_var (id, _), NEC_shape (NECK_ck ck, _) ->
+          assert_ck_eq ck (find_clock id) tne.tnepatt_loc
+      | TPNE_cons ((id, _), tne'), NEC_shape (NECK_pair (ck, nec'), Shape_pair (_, proof)) ->
+          assert_ck_eq ck (find_clock id) tne.tnepatt_loc;
+          check_patt tne' (NEC_shape (nec', proof))
+      | _, NEC_shape (_, Shape_bty _) -> .
+      | _ -> .
+    in
+
+    check_patt patt expr.cexpr_clock
+  in
+
+  List.iter check_eq cnode.cn_equs
+
 let clock_nodes node_list =
   let _, node_list =
     List.fold_left
@@ -658,4 +850,6 @@ let clock_nodes node_list =
         (node_map, Box_c_node c_node :: node_list))
       (VMap.empty, []) node_list
   in
-  List.rev node_list
+  let node_list = List.rev node_list in
+  List.iter check_node_clock node_list;
+  node_list

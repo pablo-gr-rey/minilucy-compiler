@@ -130,8 +130,6 @@ let () =
     end;
     if !exp_only then exit 0;
 
-    let _ = Clocked_ast_printer.is_pair in
-
     (* let nt = Norm.norm_file ft in
     if !verbose then begin
       Format.printf "/**************************************/@.";
@@ -139,8 +137,9 @@ let () =
       Format.printf "/**************************************/@.";
       Norm_ast_printer.print_node_list_std nt
     end;
-    if !norm_only then exit 0;
+    if !norm_only then exit 0; *)
 
+    (*
     let sched_nt = Scheduling.schedule_file nt in
     if !verbose then begin
       Format.printf "/**************************************/@.";
