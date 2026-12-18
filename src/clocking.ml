@@ -649,8 +649,8 @@ and clock_node : type a b.
     Format.eprintf
       "Warning: at least one clock in node %a is independent of the input & output variables, and \
        could be instantiated arbitrarily by the caller without affecting the behavior (and they \
-       will spread to all caller nodes). this likely means that some temporary variables do not \
-       interact with the input & output variables. these clocks are independent:"
+       will spread to all caller nodes). This likely means that some local variables do not \
+       interact with the input & output variables. The following clocks are independent:"
       Ident.print_full node.en_name;
     for i = 0 to num_gen_clocks - 1 do
       if not clock_appears.(i) then Format.eprintf " %a" print_clock_var i

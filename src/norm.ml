@@ -295,17 +295,11 @@ let rec single_texpr_to_nexpr : type a.
           let env = add_eq eq env in
           mk_if ~n_env:env temp_cond v1 temp_dum
       | TYP_pre _, TP_patt { tnepatt_desc = TPNE_var v; _ } ->
-          (* pre v is equivalent to if true fby false then nil else v *)
-          let env, cond = mk_truefbyfalse ck in
-          let expr_nil =
-            {
-              nexpr_desc = NE_const (make_nil bty);
-              nexpr_ty = bty;
-              nexpr_clock = mk_ck bty ck;
-              nexpr_loc = loc;
-            }
-          in
-          mk ~n_env:env (NE_if (mk_id_expr cond ~n_env:env, expr_nil, mk_id_expr ~n_env:env v))
+          (* pre v is equivalent to nil fby v *)
+          let env, temp = add_var bty ck in
+          let eq = NEQ_fby (temp, make_nil bty, mk_id_expr ~n_env:env v) in
+          let env = add_eq eq env in
+          (env, mk_id_expr ~n_env:env temp)
       | ( TYP_when (b, _),
           TP_patt { tnepatt_desc = TPNE_cons (e, { tnepatt_desc = TPNE_var var; _ }); _ } ) ->
           mk (NE_when (mk_id_expr var, b, e))

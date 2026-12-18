@@ -141,16 +141,16 @@ let () =
     end;
     if !norm_only then exit 0;
 
-    (*
     let sched_nt = Scheduling.schedule_file nt in
     if !verbose then begin
       Format.printf "/**************************************/@.";
       Format.printf "/* Scheduled norm ast                 */@.";
       Format.printf "/**************************************/@.";
-      Norm_ast_printer.print_node_list_std sched_nt
+      Norm_ast_printer.print_nnode_list_std sched_nt
     end;
     if !sched_only then exit 0;
 
+    (*
     let simpl_nt = List.map Simpl_dataflow.simpl_dataflow sched_nt in
     if !verbose then begin
       Format.printf "/**************************************/@.";
@@ -244,14 +244,11 @@ let () =
       Asttypes.report_loc l;
       eprintf "%a\n@." Norm.report e;
       exit 1
-  (* | Norm.Error (l, e) ->
-      Asttypes.report_loc l;
-      eprintf "%a\n@." Norm.report e;
-      exit 1
   | Scheduling.Error (l, e) ->
       Asttypes.report_loc l;
       eprintf "%a\n@." Scheduling.report e;
       exit 1
+      (*
   | Simpl_dataflow.Error (l, e) ->
       Asttypes.report_loc l;
       eprintf "%a\n@." Simpl_dataflow.report e;
