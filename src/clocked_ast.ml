@@ -64,8 +64,8 @@ and ('a, 'b) c_prim = { cp_prim : ('a, 'b) typed_prim; cp_desc : ('a, 'b) c_fun_
 (* abstract clock for an argument of a fonction *)
 (* it can either be an abstract clock var (between 0 and the number of abs clock variables), or a on/on not referring to an argument of the function, here represented by its index in the argument list starting from 0 (it is not a de Bruijn representation! because here it is simpler as we do not allow partial applications, and moreover in Lustre we may refer to arguments appearing later in the list) *)
 (* (we cannot ensure that it refers to a boolean argument, nor that indices are valid...) *)
-and io = Vinput | Voutput | Vlocal
-and clock_arg = CKA_var of abs_clock | CKA_on of clock_arg * bool * io * int
+and var_kind = Vinput | Voutput | Vlocal
+and clock_arg = CKA_var of abs_clock | CKA_on of clock_arg * bool * var_kind * int
 
 (* patterns are used to include the clock arguments in the function signature *)
 and _ c_ne_patt_desc =

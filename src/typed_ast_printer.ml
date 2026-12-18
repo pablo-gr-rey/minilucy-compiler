@@ -94,9 +94,9 @@ let print_const : type a. formatter -> a const -> unit =
   | TC_int n -> fprintf fmt "%d" n
   | TC_bool b -> fprintf fmt "%b" b
   | TC_real f -> fprintf fmt "%f" f
-  | TC_nil_int -> fprintf fmt "nil (int)"
-  | TC_nil_bool -> fprintf fmt "nil (bool)"
-  | TC_nil_real -> fprintf fmt "nil (real)"
+  | TC_nil_int -> fprintf fmt "nil[int]"
+  | TC_nil_bool -> fprintf fmt "nil[bool]"
+  | TC_nil_real -> fprintf fmt "nil[real]"
 
 let print_op fmt op =
   match op with

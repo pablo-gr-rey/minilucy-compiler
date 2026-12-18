@@ -130,14 +130,16 @@ let () =
     end;
     if !exp_only then exit 0;
 
-    (* let nt = Norm.norm_file ft in
+    let _ = Norm_ast_printer.print_unop in
+
+    let nt = Norm.norm_file ct in
     if !verbose then begin
       Format.printf "/**************************************/@.";
       Format.printf "/* Norm ast                           */@.";
       Format.printf "/**************************************/@.";
-      Norm_ast_printer.print_node_list_std nt
+      Norm_ast_printer.print_nnode_list_std nt
     end;
-    if !norm_only then exit 0; *)
+    if !norm_only then exit 0;
 
     (*
     let sched_nt = Scheduling.schedule_file nt in
@@ -237,6 +239,10 @@ let () =
   | Clocking.Error (l, e) ->
       Asttypes.report_loc l;
       eprintf "%a\n@." Clocking.report e;
+      exit 1
+  | Norm.Error (l, e) ->
+      Asttypes.report_loc l;
+      eprintf "%a\n@." Norm.report e;
       exit 1
   (* | Norm.Error (l, e) ->
       Asttypes.report_loc l;

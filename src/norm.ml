@@ -2,10 +2,18 @@
 
 open Asttypes
 open Typed_ast
+open Clocked_ast
 open Norm_ast
 open Typed_ast_printer
+open Clocking
+open Format
 
-type error = ExpectedClock of t_clock * t_clock | Other of string
+type error =
+  | UnknownVar of Ident.t
+  | UnexpectedNNodeType of Ident.t
+  | InvalidClockArgType of Ident.t
+  | InvalidClockArgIndex of int
+  | Other of string
 
 exception Error of location * error
 
@@ -14,13 +22,16 @@ let error loc err = raise (Error (loc, err))
 let error_other loc fmt = Format.kasprintf (fun s -> raise (Error (loc, Other s))) fmt
 
 let report fmt = function
-  | ExpectedClock (c1, c2) ->
-      Format.fprintf fmt "this expression has clock %a but is expected to have clock %a" print_clock
-        c1 print_clock c2
-  | Other s -> Format.fprintf fmt "%s" s
-
-type var_kind = V_input | V_output | V_local
-type var_type = { v_var : typed_var; v_kind : var_kind }
+  | UnknownVar id -> fprintf fmt "internal error in norm: unknown variable %a" Ident.print id
+  | UnexpectedNNodeType id ->
+      fprintf fmt "internal error in norm: c_node -> n_node map has incoherent types for node %a"
+        Ident.print_full id
+  | InvalidClockArgType id ->
+      fprintf fmt "internal error in norm: clock signature refers to non-boolean variable %a"
+        Ident.print_full id
+  | InvalidClockArgIndex id ->
+      fprintf fmt "internal error in norm: clock signature refers to index %d out of range" id
+  | Other s -> fprintf fmt "%s" s
 
 module VMap = Map.Make (struct
   type t = Ident.t
@@ -59,7 +70,10 @@ let rec iter4 f l1 l2 l3 l4 =
       iter4 f l1' l2' l3' l4'
   | _ -> failwith "invalid iter4 call: lists have different lengths"
 
-let make_dummy_const = function Tbool -> Cbool false | Tint -> Cint 0 | Treal -> Creal 0.0
+let make_nil : type a. a bty -> a const = function
+  | BTY_bool -> TC_nil_bool
+  | BTY_int -> TC_nil_int
+  | BTY_real -> TC_nil_real
 
 let unpack = function
   | [ e ] -> e
@@ -70,401 +84,531 @@ let check_all_eq = function
   | [] -> None
   | x :: l -> if List.for_all (fun y -> x = y) l then Some x else None
 
-let rec texpr_to_nexpr (vars : (typed_var * var_kind) VMap.t ref) (locals_ref : typed_var list ref)
-    (equs_ref : n_eq list ref) expr (exp_clocks : t_clock list) : n_expr list =
-  (* from a single texpr of type [t1, ..., tk] and expected clocks exp_clocks, returns a list of texprs [e1: t1, ..., ek: tk] containing no TE_tuple, TE_app or TE_prim inside *)
-  let make_nexpr nexpr_d ty ck =
-    { nexpr_desc = nexpr_d; nexpr_type = ty; nexpr_loc = expr.texpr_loc; nexpr_clock = ck }
-  in
-  let make_ncexpr ncexpr_d ty ck =
-    { ncexpr_desc = ncexpr_d; ncexpr_type = ty; ncexpr_loc = expr.texpr_loc; ncexpr_clock = ck }
-  in
-  let make_texpr texpr_d ty =
-    { texpr_desc = texpr_d; texpr_type = ty; texpr_loc = expr.texpr_loc }
-  in
-  let error_ fmt = error_other expr.texpr_loc fmt in
-  let error_ck ck1 ck2 = error expr.texpr_loc (ExpectedClock (ck1, ck2)) in
+(* normalization might introduce new temporary variables, so we need to keep:
+  - a map from node name to n_node (for node calls)
+  - a map from ident to the corresponding typed_var, clock, var_kind, and index in the corresponding input/output/var pattern (to be able to build the clocks of the new vars)
+  - the list of the added temporary variables (along with their clocks)
+  - the number of temporary variables
+  - the current equation list
+and return all of that in case it was modified *)
 
-  let make_1_nexpr nexpr_d =
-    match (expr.texpr_type, exp_clocks) with
-    | [ ty ], [ ck ] -> make_nexpr nexpr_d ty ck
-    | _ -> error_ "expected only 1 type"
+(* this preserves typing: a 'a c_expr is converted to a 'a n_expr *)
+(* this only handles single expressions (i.e. of a primitive type) *)
+let rec single_texpr_to_nexpr : type a.
+    boxed_n_node VMap.t
+    * (boxed_typed_var * clock * var_kind * int) VMap.t
+    * (boxed_typed_var * clock) list
+    * int
+    * n_eq list ->
+    a bty ->
+    a c_expr ->
+    (boxed_n_node VMap.t
+    * (boxed_typed_var * clock * var_kind * int) VMap.t
+    * (boxed_typed_var * clock) list
+    * int
+    * n_eq list)
+    * a n_expr =
+ fun env bty expr ->
+  let loc = expr.cexpr_loc in
+  let find_var ?n_env id =
+    (* if n_env = None then printf "find_var used with None\n" else printf "find_var used with env\n"; *)
+    let _, vars_map, _, _, _ = Option.value n_env ~default:env in
+    match VMap.find_opt id vars_map with Some s -> s | None -> error loc (UnknownVar id)
   in
-
-  let make_temp_var ty ck : typed_var =
-    let n_var = (Ident.make_temp Ident.Stream, ty, ck) in
-    let n_id, _, _ = n_var in
-    locals_ref := n_var :: !locals_ref;
-    vars := VMap.add n_id (n_var, V_local) !vars;
-    n_var
+  let mk ?n_env desc =
+    let env = Option.value n_env ~default:env in
+    ( env,
+      {
+        nexpr_desc = desc;
+        nexpr_ty = bty;
+        nexpr_clock = expr.cexpr_clock;
+        nexpr_loc = expr.cexpr_loc;
+      } )
   in
-
-  let var_list_to_patt vl : t_patt =
-    {
-      tpatt_desc = List.map (fun (n, _, _) -> n) vl;
-      tpatt_type = List.map (fun (_, t, _) -> t) vl;
-      tpatt_clock = List.map (fun (_, _, c) -> c) vl;
-      tpatt_loc = expr.texpr_loc;
-    }
+  (* build a shape from a single ck*)
+  let mk_ck bty ck = NEC_shape (NECK_ck ck, Shape_bty bty) in
+  (* build a NE_ident expression from a given identifier *)
+  let mk_id_expr ?n_env (id, bty) =
+    let _, ck, _, _ = find_var ?n_env id in
+    { nexpr_desc = NE_ident (id, bty); nexpr_ty = bty; nexpr_clock = mk_ck bty ck; nexpr_loc = loc }
   in
-
-  (* laziness... *)
-  let t2ne = texpr_to_nexpr vars locals_ref equs_ref in
-  let t2nce = texpr_to_ncexpr vars locals_ref equs_ref in
-
-  (* convenient functions to handle operators: op1 takes e.g. neg ([te_1, ..., te_k]) with expected clock types cks and returns [neg ne_1, ..., neg ne_k] *)
-  (* op2 similarly takes e.g. add [[te_1, ..., te_k], [te_1', ..., te_k']] and returns [add ne_1 ne_1', ..., add ne_k ne_k'] *)
-  (* for operators (including if), clock inference is easy: all operands should have the same clock as the return value *)
-  let op1 (u : unop) (el : t_expr list) (ty : ty) (cks : t_clock list) =
-    match el with
-    | [ e ] -> map3 (fun ne t ck -> make_nexpr (NE_unop (u, ne)) t ck) (t2ne e cks) ty cks
-    | _ -> error_ "invalid arity for unary operator (expected 1)"
+  let mk_id_cexpr ?n_env (id, bty) =
+    let _, ck, _, _ = find_var ?n_env id in
+    let e =
+      {
+        nexpr_desc = NE_ident (id, bty);
+        nexpr_ty = bty;
+        nexpr_clock = mk_ck bty ck;
+        nexpr_loc = loc;
+      }
+    in
+    { ncexpr_desc = NCE_expr e; ncexpr_ty = bty; ncexpr_clock = mk_ck bty ck; ncexpr_loc = loc }
   in
-
-  let op2 (b : binop) (el : t_expr list) (ty : ty) (cks : t_clock list) =
-    match el with
-    | [ e1; e2 ] ->
-        map4
-          (fun ne1 ne2 t ck -> make_nexpr (NE_binop (b, ne1, ne2)) t ck)
-          (t2ne e1 cks) (t2ne e2 cks) ty cks
-    | _ -> error_ "invalid arity for binary operator (expected 2)"
+  (* build a n_expr_patt from given identifiers (for function calls) *)
+  let rec mk_ids_nexprnepatt : type a.
+      ?n_env:
+        boxed_n_node VMap.t
+        * (boxed_typed_var * clock * var_kind * int) VMap.t
+        * (boxed_typed_var * clock) list
+        * int
+        * n_eq list ->
+      a t_ne_patt ->
+      a n_ne_expr_patt =
+   fun ?n_env patt ->
+    match patt.tnepatt_desc with
+    | TPNE_var var -> NEXPNEP_exp (mk_id_expr ?n_env var)
+    | TPNE_cons (var, nep) -> NEXPNEP_patt (mk_id_expr ?n_env var, mk_ids_nexprnepatt ?n_env nep)
   in
-
-  let op_if (el : t_expr list) (ty : ty) (cks : t_clock list) =
-    (* since we have to build an expr, we have to put the if in a new equation and introduce temp variables :( *)
-    match el with
-    | [ cond; eT; eF ] -> begin
-        let handle_e nceT nceF typ ck =
-          (* if cond then neT else neF should become
-          c_var = cond;
-          tmpT = nceT;
-          tmpF = nceF;
-          res = merge c_var (true -> tmpT when cond) (false -> tmpF when not cond)
-          res
-          because unlike a merge, both sides are always computed
-          (so this is not equivalent to merge c_var (true -> nceT when cond) (false -> nceF when cond))
-          *)
-          let res, _, _ = make_temp_var typ ck in
-          let tmpT, _, _ = make_temp_var typ ck in
-          let tmpF, _, _ = make_temp_var typ ck in
-          let c_var, _, _ = make_temp_var Tbool ck in
-          let n_cond =
-            (* we have to recompute n_cond every time because the clock might be different *)
-            match t2nce cond [ ck ] with
-            | [ c ] -> c
-            | _ -> error_ "expected single value for if operand"
+  let mk_ids_nexprpatt : type a.
+      ?n_env:
+        boxed_n_node VMap.t
+        * (boxed_typed_var * clock * var_kind * int) VMap.t
+        * (boxed_typed_var * clock) list
+        * int
+        * n_eq list ->
+      a t_patt ->
+      a n_expr_patt =
+   fun ?n_env patt ->
+    match patt.tpatt_desc with
+    | TP_unit -> NEXPP_unit
+    | TP_patt nepatt -> NEXPP_patt (mk_ids_nexprnepatt ?n_env nepatt)
+  in
+  (* build unop / binop / if with idents as arguments *)
+  let mk_unop ?n_env unop arg = mk ?n_env (NE_unop (unop, mk_id_expr ?n_env arg)) in
+  let mk_binop ?n_env binop arg1 arg2 =
+    mk ?n_env (NE_binop (binop, mk_id_expr ?n_env arg1, mk_id_expr ?n_env arg2))
+  in
+  let mk_if ?n_env cond arg1 arg2 =
+    mk ?n_env (NE_if (mk_id_expr ?n_env cond, mk_id_expr ?n_env arg1, mk_id_expr ?n_env arg2))
+  in
+  (* create a new var and add it to the environment *)
+  let add_var ?n_env bty ck =
+    let n_id = Ident.make_temp Ident.Stream in
+    let ty_v = Box_typed_var (n_id, bty) in
+    let node_map, vars_map, vars_list, nvars, eq_list = Option.value n_env ~default:env in
+    ( ( node_map,
+        VMap.add n_id (ty_v, ck, Vlocal, nvars) vars_map,
+        (ty_v, ck) :: vars_list,
+        nvars + 1,
+        eq_list ),
+      (n_id, bty) )
+  in
+  (* add an equation to the environment *)
+  let add_eq eq (node_map, vars_map, vars_list, nvars, eq_list) =
+    (node_map, vars_map, vars_list, nvars, eq :: eq_list)
+  in
+  (* create a new truefbyfalse variable *)
+  (* TODO: this could memoize and only use it once if it's the same clock *)
+  let mk_truefbyfalse ck =
+    let env, temp = add_var BTY_bool ck in
+    let nexpr_false =
+      {
+        nexpr_desc = NE_const (TC_bool false);
+        nexpr_ty = BTY_bool;
+        nexpr_clock = NEC_shape (NECK_ck ck, Shape_bty BTY_bool);
+        nexpr_loc = loc;
+      }
+    in
+    let neq = NEQ_fby (temp, TC_bool true, nexpr_false) in
+    let env = add_eq neq env in
+    (env, temp)
+  in
+  let ck = match (expr.cexpr_clock, bty) with NEC_shape (NECK_ck ck, _), _ -> ck | _ -> . in
+  match expr.cexpr_desc with
+  | CE_const c -> mk (NE_const c)
+  | CE_ident v -> mk (NE_ident v)
+  | CE_app (CTYF_prim cprim, args, _) ->
+      begin match (cprim.cp_prim, args.tpatt_desc) with
+      | TYP_not, TP_patt { tnepatt_desc = TPNE_var v; _ } -> mk_unop Unop_not v
+      | TYP_neg, TP_patt { tnepatt_desc = TPNE_var v; _ } -> mk_unop Unop_neg v
+      | TYP_neg_f, TP_patt { tnepatt_desc = TPNE_var v; _ } -> mk_unop Unop_neg_f v
+      | TYP_int_of_real, TP_patt { tnepatt_desc = TPNE_var v; _ } -> mk_unop Unop_int_of_real v
+      | TYP_real_of_int, TP_patt { tnepatt_desc = TPNE_var v; _ } -> mk_unop Unop_real_of_int v
+      | TYP_eq, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
+          mk_binop Binop_eq v1 v2
+      | TYP_neq, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
+          mk_binop Binop_neq v1 v2
+      | TYP_lt, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
+          mk_binop Binop_lt v1 v2
+      | TYP_le, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
+          mk_binop Binop_le v1 v2
+      | TYP_gt, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
+          mk_binop Binop_gt v1 v2
+      | TYP_ge, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
+          mk_binop Binop_ge v1 v2
+      | TYP_lt_f, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
+          mk_binop Binop_lt_f v1 v2
+      | TYP_le_f, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
+          mk_binop Binop_le_f v1 v2
+      | TYP_gt_f, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
+          mk_binop Binop_gt_f v1 v2
+      | TYP_ge_f, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
+          mk_binop Binop_ge_f v1 v2
+      | TYP_add, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
+          mk_binop Binop_add v1 v2
+      | TYP_sub, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
+          mk_binop Binop_sub v1 v2
+      | TYP_mul, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
+          mk_binop Binop_mul v1 v2
+      | TYP_div, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
+          mk_binop Binop_div v1 v2
+      | TYP_mod, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
+          mk_binop Binop_mod v1 v2
+      | TYP_add_f, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ }
+        ->
+          mk_binop Binop_add_f v1 v2
+      | TYP_sub_f, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ }
+        ->
+          mk_binop Binop_sub_f v1 v2
+      | TYP_mul_f, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ }
+        ->
+          mk_binop Binop_mul_f v1 v2
+      | TYP_div_f, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ }
+        ->
+          mk_binop Binop_div_f v1 v2
+      | TYP_and, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
+          mk_binop Binop_and v1 v2
+      | TYP_or, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
+          mk_binop Binop_or v1 v2
+      | TYP_impl, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
+          mk_binop Binop_impl v1 v2
+      | ( TYP_if,
+          TP_patt
+            {
+              tnepatt_desc =
+                TPNE_cons
+                  (cond, { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ });
+              _;
+            } ) ->
+          mk_if cond v1 v2
+      | TYP_arrow, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ }
+        ->
+          (* a -> b is equivalent to var c = true fby false; if c then a else b *)
+          let env, temp = mk_truefbyfalse ck in
+          mk_if ~n_env:env temp v1 v2
+      | TYP_fby, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
+          (* v1 fby v2 is equivalent to if true fby false then v1 else nil fby v2 *)
+          (* e.g. temp_cond = true fby false; temp_dum = nil fby v2; if temp_cond then v1 else temp_dum *)
+          let env, temp_cond = mk_truefbyfalse ck in
+          let env, temp_dum = add_var ~n_env:env bty ck in
+          let eq = NEQ_fby (temp_dum, make_nil bty, mk_id_expr ~n_env:env v2) in
+          let env = add_eq eq env in
+          mk_if ~n_env:env temp_cond v1 temp_dum
+      | TYP_pre _, TP_patt { tnepatt_desc = TPNE_var v; _ } ->
+          (* pre v is equivalent to if true fby false then nil else v *)
+          let env, cond = mk_truefbyfalse ck in
+          let expr_nil =
+            {
+              nexpr_desc = NE_const (make_nil bty);
+              nexpr_ty = bty;
+              nexpr_clock = mk_ck bty ck;
+              nexpr_loc = loc;
+            }
           in
-          let neTw =
-            make_nexpr
-              (NE_when (make_nexpr (NE_ident tmpT) typ ck, true, c_var))
-              typ
-              (TC_when (ck, c_var))
+          mk ~n_env:env (NE_if (mk_id_expr cond ~n_env:env, expr_nil, mk_id_expr ~n_env:env v))
+      | ( TYP_when (b, _),
+          TP_patt { tnepatt_desc = TPNE_cons (e, { tnepatt_desc = TPNE_var var; _ }); _ } ) ->
+          mk (NE_when (mk_id_expr var, b, e))
+      | ( TYP_merge,
+          TP_patt
+            {
+              tnepatt_desc =
+                TPNE_cons
+                  ( v_cond,
+                    { tnepatt_desc = TPNE_cons (v_true, { tnepatt_desc = TPNE_var v_false; _ }); _ }
+                  );
+              _;
+            } ) ->
+          (* since merge is an nce, we need to add a new var *)
+          let env, temp = add_var bty ck in
+          let merge_expr =
+            {
+              ncexpr_desc =
+                NCE_merge (v_cond, mk_id_cexpr ~n_env:env v_true, mk_id_cexpr ~n_env:env v_false);
+              ncexpr_ty = bty;
+              ncexpr_clock = mk_ck bty ck;
+              ncexpr_loc = loc;
+            }
           in
-          let neFw =
-            make_nexpr
-              (NE_when (make_nexpr (NE_ident tmpF) typ ck, false, c_var))
-              typ
-              (TC_whennot (ck, c_var))
-          in
-          equs_ref :=
-            NEQ_ce (c_var, n_cond)
-            :: NEQ_ce (tmpT, nceT)
-            :: NEQ_ce (tmpF, nceF)
-            :: NEQ_ce
-                 ( res,
-                   make_ncexpr
-                     (NCE_merge
-                        ( c_var,
-                          make_ncexpr (NCE_expr neTw) typ (TC_when (ck, c_var)),
-                          make_ncexpr (NCE_expr neFw) typ (TC_whennot (ck, c_var)) ))
-                     typ ck )
-            :: !equs_ref;
-          (* equs_ref := NEQ_ce (n_id, make_ncexpr (NCE_ite (n_cond, ne1, ne2)) typ ck) :: !equs_ref; *)
-          make_nexpr (NE_ident res) typ ck
-        in
-        map4 handle_e (t2nce eT cks) (t2nce eF cks) ty cks
+          let neq = NEQ_ce (temp, merge_expr) in
+          let env = add_eq neq env in
+          (env, mk_id_expr ~n_env:env temp)
+      | _ -> .
       end
-    | _ -> error_ "invalid arity for ITE (expected 3)"
+  | CE_app (CTYF_node cnode, args, _) ->
+      (* since we know that the function returns a bty, we need one new temporary var, and to add a new equation temp = f(args); return temp *)
+      let env, temp = add_var bty ck in
+      let node_map, vars_map, vars_list, nvars, eq_list = env in
+      let node_map, n_node = get_nnode node_map cnode in
+      let nep = { tnepatt_desc = TPNE_var temp; tnepatt_type = NTY_bty bty; tnepatt_loc = loc } in
+      let eq = NEQ_app (nep, n_node, mk_ids_nexprpatt args) in
+      let env = add_eq eq (node_map, vars_map, vars_list, nvars, eq_list) in
+      (env, mk_id_expr ~n_env:env temp)
+  | CE_pair _ ->
+      begin match bty with _ -> .
+      end
+  | _ -> .
+
+and single_texpr_to_ncexpr : type a.
+    boxed_n_node VMap.t
+    * (boxed_typed_var * clock * var_kind * int) VMap.t
+    * (boxed_typed_var * clock) list
+    * int
+    * n_eq list ->
+    a bty ->
+    a c_expr ->
+    (boxed_n_node VMap.t
+    * (boxed_typed_var * clock * var_kind * int) VMap.t
+    * (boxed_typed_var * clock) list
+    * int
+    * n_eq list)
+    * a n_cexpr =
+ fun env bty expr ->
+  (* we catch here the case of the merge, because it creates a useless new equation if we just use single_texpr_to_nexpr *)
+  (* for all other cases, we just return NCE_expr (single_texpr_to_nexpr) *)
+  let loc = expr.cexpr_loc in
+  let find_var ?n_env id =
+    let _, vars_map, _, _, _ = Option.value n_env ~default:env in
+    match VMap.find_opt id vars_map with Some s -> s | None -> error loc (UnknownVar id)
   in
-
-  match expr.texpr_desc with
-  | TE_const c -> [ make_1_nexpr (NE_const c) ]
-  | TE_ident id ->
-      if not (VMap.mem id !vars) then error_ "unknown variable";
-      let (_, _, ck), _ = VMap.find id !vars in
-      begin match exp_clocks with
-      | [ exp_ck ] -> if ck <> exp_ck then error_ck ck exp_ck
-      | _ ->
-          error_ "incoherent number of clock for variable (expected 1, got %d)"
-            (List.length exp_clocks)
-      end;
-      [ make_1_nexpr (NE_ident id) ]
-  | TE_op (op, le) -> begin
-      (* we must split between unop, binop, ITE *)
-      (* for each element, we must reduce the tuples, and duplicate the operation: (1, 2) + (3, 4) -> [1+3, 2+4]*)
-      let handler =
-        begin match op with
-        | Op_eq -> op2 Binop_eq
-        | Op_neq -> op2 Binop_neq
-        | Op_lt -> op2 Binop_lt
-        | Op_le -> op2 Binop_le
-        | Op_gt -> op2 Binop_gt
-        | Op_ge -> op2 Binop_ge
-        | Op_add -> op2 Binop_add
-        | Op_sub -> if List.length le = 1 then op1 Unop_neg else op2 Binop_sub
-        | Op_mul -> op2 Binop_mul
-        | Op_div -> op2 Binop_div
-        | Op_mod -> op2 Binop_mod
-        | Op_add_f -> op2 Binop_add_f
-        | Op_sub_f -> if List.length le = 1 then op1 Unop_neg_f else op2 Binop_sub_f
-        | Op_mul_f -> op2 Binop_mul_f
-        | Op_div_f -> op2 Binop_div_f
-        | Op_not -> op1 Unop_not
-        | Op_and -> op2 Binop_and
-        | Op_or -> op2 Binop_or
-        | Op_impl -> op2 Binop_impl
-        | Op_if -> op_if
-        end
-      in
-      handler le expr.texpr_type exp_clocks
-    end
-  | TE_app (f, el) -> begin
-      (* here, we restrict ourselves to the case where all input and output are on the same clock; otherwise, we need a more complicated typing system *)
-      (* this means that all clocks in the output must be the same, and that the clock of all inputs is this one *)
-      if exp_clocks = [] then error_ "empty clock list";
-      let ck =
-        match check_all_eq exp_clocks with
-        | Some ck -> ck
-        | None ->
-            error_ "function call should have identical clocks as return values, got %a"
-              print_clock_list exp_clocks
-      in
-
-      (* we need to add a new equation (temp1, ..., temp_k) = f(el) and then use it *)
-      let n_vars = List.map (fun ty -> make_temp_var ty ck) expr.texpr_type in
-      (* we need to do this in 2 steps, otherwise the new equations recursively added get overwritten! nasty bug :( *)
-      let new_eq =
-        NEQ_app (var_list_to_patt n_vars, f, List.map (fun e -> unpack (t2ne e [ ck ])) el)
-      in
-      equs_ref := new_eq :: !equs_ref;
-      List.map (fun (id, ty, _) -> make_nexpr (NE_ident id) ty ck) n_vars
-    end
-  | TE_prim (f, el) -> begin
-      (* we need to add a new equation (temp1, ..., temp_k) = f(el) and then use it *)
-      if exp_clocks = [] then error_ "empty clock list";
-      let ck =
-        match check_all_eq exp_clocks with
-        | Some ck -> ck
-        | None ->
-            error_ "function call should have identical clocks as return values, got %a"
-              print_clock_list exp_clocks
-      in
-
-      (* we need to add a new equation (temp1, ..., temp_k) = f(el) and then use it *)
-      let n_vars = List.map (fun ty -> make_temp_var ty ck) expr.texpr_type in
-      (* we need to do this in 2 steps, otherwise the new equations recursively added get overwritten! nasty bug :( *)
-      let new_eq =
-        NEQ_prim (var_list_to_patt n_vars, f, List.map (fun e -> unpack (t2ne e [ ck ])) el)
-      in
-      equs_ref := new_eq :: !equs_ref;
-      List.map (fun (id, ty, _) -> make_nexpr (NE_ident id) ty ck) n_vars
-    end
-  | TE_arrow (e1, e2) ->
-      (* e1 -> e2 is equivalent to if (true fby false) then e1 else e2 ; we add a new ident temp for true fby false *)
-      (* since we must return an expr, we also add expressions temp1 = if temp then e1[0] else e2[0], etc *)
-      (* TODO: we should reuse true fby false *)
-      (* TODO: this could be better handled as a cexpr *)
-      let tfbyf =
-        make_texpr
-          (TE_fby
-             ( make_texpr (TE_const (Cbool true)) [ Tbool ],
-               make_texpr (TE_const (Cbool false)) [ Tbool ] ))
-          [ Tbool ]
-      in
-      t2ne (make_texpr (TE_op (Op_if, [ tfbyf; e1; e2 ])) expr.texpr_type) exp_clocks
-  | TE_pre e ->
-      (* pre e is equivalent to nil fby e *)
-      (* we add temp variables and equations temp1 = pre e1, ... *)
-      let make_nil ty = make_texpr (TE_const (Cnil ty)) [ ty ] in
-      let nils =
-        match e.texpr_type with
-        | [ ty ] -> make_nil ty
-        | tys -> make_texpr (TE_tuple (List.map make_nil e.texpr_type)) tys
-      in
-      t2ne (make_texpr (TE_fby (nils, e)) e.texpr_type) exp_clocks
-      (* let handle_v ne ty ck =
-        let n_var, _, _ = make_temp_var ty ck in
-        equs_ref := NEQ_pre (n_var, ne) :: !equs_ref;
-        make_nexpr (NE_ident n_var) ty ck
-      in
-      map3 handle_v (t2ne e exp_clocks) expr.texpr_type exp_clocks *)
-  | TE_tuple le ->
-      (* we cannot have nested tuples, so each element is already reduced *)
-      List.map2 (fun e ck -> unpack (t2ne e [ ck ])) le exp_clocks
-  | TE_when (e, b, ck_var) -> begin
-      if List.length exp_clocks <> 1 then error_ "cannot type a when expression on a tuple";
-      let exp_ck = unpack exp_clocks in
-      (* we must have either expr = e when v, exp_ck = sck when v and e: sck and v: sck
-      or expr = e when not v, exp_ck = sck when not v and e: sck*)
-      let sub_ck =
-        match exp_ck with
-        | TC_base ->
-            error_
-              "incompatible clocks: expected an expression on base clock, but got a when expression"
-        | TC_when _ when not b ->
-            error_
-              "incompatible clocks: expected an expression on clock %a, but got a when not \
-               expression"
-              print_clock exp_ck
-        | TC_when (s_ck, var) ->
-            if var = ck_var then s_ck
-            else
-              error_
-                "incompatible clocks: expected an expression on clock %a, but got an incompatible \
-                 variable %a"
-                print_clock exp_ck Ident.print var
-        | TC_whennot _ when b ->
-            error_
-              "incompatible clocks: expected an expression on clock %a, but got a when expression"
-              print_clock exp_ck
-        | TC_whennot (s_ck, var) ->
-            if var = ck_var then s_ck
-            else
-              error_
-                "incompatible clocks: expected an expression on clock %a, but got an incompatible \
-                 variable %a"
-                print_clock exp_ck Ident.print var
-      in
-      if not (VMap.mem ck_var !vars) then error_ "unknown when variable %a" Ident.print ck_var;
-      let (_, _, ck_var_ck), _ = VMap.find ck_var !vars in
-      if ck_var_ck <> sub_ck then error_ck ck_var_ck sub_ck;
-      List.map2
-        (fun ne t -> make_nexpr (NE_when (ne, b, ck_var)) t exp_ck)
-        (t2ne e [ sub_ck ]) expr.texpr_type
-    end
-  | TE_merge (ck_var, e1, e2) ->
-      (* we add temp variables and equations temp1 = merge ... *)
-      let handle_v ne1 ne2 ty ck =
-        let n_var, _, _ = make_temp_var ty ck in
-        equs_ref := NEQ_ce (n_var, make_ncexpr (NCE_merge (ck_var, ne1, ne2)) ty ck) :: !equs_ref;
-        make_nexpr (NE_ident n_var) ty ck
-      in
-      map4 handle_v
-        (t2nce e1 (List.map (fun ck -> TC_when (ck, ck_var)) exp_clocks))
-        (t2nce e2 (List.map (fun ck -> TC_whennot (ck, ck_var)) exp_clocks))
-        expr.texpr_type exp_clocks
-  | TE_fby (e1, e2) ->
-      (* we transform e1 fby e2 into if true -> false then e1 else dummy fby e2 *)
-      (* aka n_var_fby = dummy fby e2; n_var_merge = merge tfbyf (true -> e1 when tfbyf) (false -> n_var_fby when tfbyf); n_var_merge *)
-      (* TODO: reuse true fby false *)
-      (* TODO: handle directly const fby e *)
-      (* TODO: this could be better handled as a ncexpr *)
-      let handle_v ne1 ne2 ty ck =
-        (* e1 fby e2: temp1 = dummy fby e2; temp2 = if (true -> false) then e1 else temp1; temp2*)
-        let n_var_fby, _, _ = make_temp_var ty ck in
-        match ne1.nexpr_desc with
-        | NE_const c ->
-            equs_ref := NEQ_fby (n_var_fby, c, ne2) :: !equs_ref;
-            make_nexpr (NE_ident n_var_fby) ty ck
-        | _ -> begin
-            let n_TfbyF, _, _ = make_temp_var Tbool ck in
-            equs_ref :=
-              NEQ_fby (n_TfbyF, Cbool true, make_nexpr (NE_const (Cbool false)) Tbool ck)
-              :: !equs_ref;
-            equs_ref := NEQ_fby (n_var_fby, make_dummy_const ty, ne2) :: !equs_ref;
-            let n_var_merge, _, _ = make_temp_var ty ck in
-            let nce1w =
-              make_ncexpr
-                (NCE_expr (make_nexpr (NE_when (ne1, true, n_TfbyF)) ty (TC_when (ck, n_TfbyF))))
-                ty
-                (TC_when (ck, n_TfbyF))
-            in
-            let nce2w =
-              make_ncexpr
-                (NCE_expr
-                   (make_nexpr
-                      (NE_when (make_nexpr (NE_ident n_var_fby) ty ck, false, n_TfbyF))
-                      ty
-                      (TC_whennot (ck, n_TfbyF))))
-                ty
-                (TC_whennot (ck, n_TfbyF))
-            in
-            equs_ref :=
-              NEQ_ce (n_var_merge, make_ncexpr (NCE_merge (n_TfbyF, nce1w, nce2w)) ty ck)
-              :: !equs_ref;
-            make_nexpr (NE_ident n_var_merge) ty ck
-          end
-      in
-      map4 handle_v (t2ne e1 exp_clocks) (t2ne e2 exp_clocks) expr.texpr_type exp_clocks
-
-and texpr_to_ncexpr (vars : (typed_var * var_kind) VMap.t ref) (locals_ref : typed_var list ref)
-    (equs_ref : n_eq list ref) expr (exp_clocks : t_clock list) : n_cexpr list =
-  (* from a given expression of type (ty_1, ..., ty_k) return a list of k n_cexpr, each of type ty_i *)
-  let t2nce = texpr_to_ncexpr vars locals_ref equs_ref in
-  let t2ne = texpr_to_nexpr vars locals_ref equs_ref in
-  let make_ncexpr n_ce t ck =
-    { ncexpr_desc = n_ce; ncexpr_type = t; ncexpr_loc = expr.texpr_loc; ncexpr_clock = ck }
+  (* build a shape from a single ck*)
+  let mk_ck bty ck = NEC_shape (NECK_ck ck, Shape_bty bty) in
+  let mk_id_cexpr ?n_env (id, bty) =
+    let _, ck, _, _ = find_var ?n_env id in
+    let e =
+      {
+        nexpr_desc = NE_ident (id, bty);
+        nexpr_ty = bty;
+        nexpr_clock = mk_ck bty ck;
+        nexpr_loc = loc;
+      }
+    in
+    { ncexpr_desc = NCE_expr e; ncexpr_ty = bty; ncexpr_clock = mk_ck bty ck; ncexpr_loc = loc }
   in
-
-  match expr.texpr_desc with
-  | TE_merge (ck_var, e1, e2) ->
-      map4
-        (fun ne1 ne2 t ck -> make_ncexpr (NCE_merge (ck_var, ne1, ne2)) t ck)
-        (t2nce e1 (List.map (fun c -> TC_when (c, ck_var)) exp_clocks))
-        (t2nce e2 (List.map (fun c -> TC_whennot (c, ck_var)) exp_clocks))
-        expr.texpr_type exp_clocks
+  let ck = match (expr.cexpr_clock, bty) with NEC_shape (NECK_ck ck, _), _ -> ck | _ -> . in
+  let full_ck = mk_ck bty ck in
+  match expr.cexpr_desc with
+  (*   | CE_app (CTYF_prim cprim, args, _) ->
+    begin match (cprim.cp_prim, args.tpatt_desc) with *)
+  | CE_app
+      ( CTYF_prim { cp_prim = TYP_merge; _ },
+        {
+          tpatt_desc =
+            TP_patt
+              {
+                tnepatt_desc =
+                  TPNE_cons
+                    ( v_cond,
+                      {
+                        tnepatt_desc = TPNE_cons (v_true, { tnepatt_desc = TPNE_var v_false; _ });
+                        _;
+                      } );
+                _;
+              };
+          _;
+        },
+        _ ) ->
+      ( env,
+        {
+          ncexpr_desc = NCE_merge (v_cond, mk_id_cexpr v_true, mk_id_cexpr v_false);
+          ncexpr_ty = bty;
+          ncexpr_clock = full_ck;
+          ncexpr_loc = loc;
+        } )
   | _ ->
-      map3
-        (fun e t ck -> make_ncexpr (NCE_expr e) t ck)
-        (t2ne expr exp_clocks) expr.texpr_type exp_clocks
+      let env, nexpr = single_texpr_to_nexpr env bty expr in
+      ( env,
+        { ncexpr_desc = NCE_expr nexpr; ncexpr_ty = bty; ncexpr_clock = full_ck; ncexpr_loc = loc }
+      )
 
-let norm_eq (vars : (typed_var * var_kind) VMap.t ref) (locals_ref : typed_var list ref)
-    (equs_ref : n_eq list ref) (t_eq : t_equation) : unit =
-  (* TODO: too much duplication! *)
-  let add_eq neq = equs_ref := neq :: !equs_ref in
-
-  let exp_cks = t_eq.teq_patt.tpatt_clock in
-
-  let nces = texpr_to_ncexpr vars locals_ref equs_ref t_eq.teq_expr exp_cks in
-  if List.length nces <> List.length t_eq.teq_patt.tpatt_desc then
-    error_other t_eq.teq_expr.texpr_loc
-      "incoherent length between number of variables %d and number of resulting ncexprs %d"
-      (List.length t_eq.teq_patt.tpatt_desc)
-      (List.length nces);
-
-  let handle var ty nce ck =
-    if ty <> nce.ncexpr_type then
-      error_other t_eq.teq_expr.texpr_loc
-        "type mismatch between variable (%a) and resulting ncexpr (%a)" print_base_type ty
-        print_base_type nce.ncexpr_type;
-    if ck <> nce.ncexpr_clock then
-      error_other t_eq.teq_expr.texpr_loc
-        "clock mismatch between variable (%a) and resulting ncexpr (%a)" print_clock ck print_clock
-        nce.ncexpr_clock;
-    add_eq (NEQ_ce (var, nce))
+(* return the new env with the equation added *)
+and ceq_to_neq env (CQ_eq (vars, expr)) =
+  (* we know that pairs cannot appear anywhere in the tree, which would be very annoying *)
+  (* in fact, an equation is either (x, y, ...) = pair(expr1, expr2), so we normalize x = expr1 and y, ... = expr2, ... ; patt = f(args), which we can normalize directly since the arguments are all identifiers; or x = expr which has a single type *)
+  let _, vars_map, _, _, _ = env in
+  let loc = expr.cexpr_loc in
+  let find_var id =
+    match VMap.find_opt id vars_map with
+    | Some s -> s
+    | None ->
+        printf "ceq_to_neq\n";
+        error loc (UnknownVar id)
   in
-  iter4 handle t_eq.teq_patt.tpatt_desc t_eq.teq_patt.tpatt_type nces exp_cks
-
-let norm_node n =
-  let locals_ref = ref n.tn_local in
-  let equs_ref = ref [] in
-  let vars = ref VMap.empty in
-  let add_var kind (v : typed_var) =
-    let id, _, _ = v in
-    vars := VMap.add id (v, kind) !vars
+  (* build a shape from a single ck*)
+  let mk_ck bty ck = NEC_shape (NECK_ck ck, Shape_bty bty) in
+  (* build a NE_ident expression from a given identifier *)
+  let mk_id_expr (id, bty) =
+    let _, ck, _, _ = find_var id in
+    { nexpr_desc = NE_ident (id, bty); nexpr_ty = bty; nexpr_clock = mk_ck bty ck; nexpr_loc = loc }
   in
-  List.iter (add_var V_input) n.tn_input;
-  List.iter (add_var V_output) n.tn_output;
-  List.iter (add_var V_local) n.tn_local;
+  (* build a n_expr_patt from given identifiers (for function calls) *)
+  let rec mk_ids_nexprnepatt : type a. a t_ne_patt -> a n_ne_expr_patt =
+   fun patt ->
+    match patt.tnepatt_desc with
+    | TPNE_var var -> NEXPNEP_exp (mk_id_expr var)
+    | TPNE_cons (var, nep) -> NEXPNEP_patt (mk_id_expr var, mk_ids_nexprnepatt nep)
+  in
+  let mk_ids_nexprpatt : type a. a t_patt -> a n_expr_patt =
+   fun patt ->
+    match patt.tpatt_desc with
+    | TP_unit -> NEXPP_unit
+    | TP_patt nepatt -> NEXPP_patt (mk_ids_nexprnepatt nepatt)
+  in
+  (* add an equation to the environment *)
+  let add_eq eq (node_map, vars_map, vars_list, nvars, eq_list) =
+    (node_map, vars_map, vars_list, nvars, eq :: eq_list)
+  in
+  (* let ck = match (expr.cexpr_clock, bty) with NEC_shape (NECK_ck ck, _), _ -> ck | _ -> . in *)
+  match (vars.tnepatt_desc, expr.cexpr_desc, expr.cexpr_ty) with
+  | TPNE_cons (x, nep), CE_pair (expr1, rest), NTY_pair (bty, _) ->
+      (* we add an equation x = expr1 and recursively normalize nep = rest *)
+      let env, ncexpr1 = single_texpr_to_ncexpr env bty expr1 in
+      let env = add_eq (NEQ_ce (x, ncexpr1)) env in
+      ceq_to_neq env (CQ_eq (nep, rest))
+  | _, CE_app (CTYF_node cnode, args, _), _ ->
+      let node_map, vars_map, vars_list, nvars, eq_list = env in
+      let node_map, nnode = get_nnode node_map cnode in
+      let env = (node_map, vars_map, vars_list, nvars, eq_list) in
+      add_eq (NEQ_app (vars, nnode, mk_ids_nexprpatt args)) env
+  | TPNE_var x, _, NTY_bty bty ->
+      let env, ncexpr = single_texpr_to_ncexpr env bty expr in
+      add_eq (NEQ_ce (x, ncexpr)) env
+  (* all other cases are impossible, but we need to help the type checker a bit *)
+  (* e.g. we need to make it understand that primitives always return a single type *)
+  (* the subtle art of minimizing the number of cases we need to check out! *)
+  | _, CE_app (CTYF_prim prim, args, _), NTY_pair (_, nty) ->
+      begin match (prim.cp_prim, args.tpatt_type, nty) with
+      | TYP_if, TY_nty (NTY_pair (_, NTY_pair (_, _))), _ -> .
+      | TYP_arrow, TY_nty (NTY_pair (_, _)), _ -> .
+      | TYP_fby, TY_nty (NTY_pair (_, _)), _ -> .
+      | TYP_merge, TY_nty (NTY_pair (_, NTY_pair (_, _))), _ -> .
+      | _ -> .
+      end
+  | _ -> .
 
-  List.iter (norm_eq vars locals_ref equs_ref) n.tn_equs;
-  {
-    nn_name = n.tn_name;
-    nn_input = n.tn_input;
-    nn_output = n.tn_output;
-    nn_local = !locals_ref;
-    nn_equs = !equs_ref;
-    nn_loc = n.tn_loc;
-  }
+(* same remark as clocking: we are essentially memoizing the nodes we have already constructed. note that currently, at typing phase, all nodes must refer to previously typed node, so when we look up a node it should already exist. but in the future, it might be interesting to allow calls to nodes defined further down, as long as there is no cycle. *)
+and get_nnode : type a b.
+    boxed_n_node VMap.t -> (a, b) c_node -> boxed_n_node VMap.t * (a, b) n_node =
+ fun node_map node ->
+  match VMap.find_opt node.cn_name node_map with
+  | None ->
+      let node_map, n_node = norm_node node_map node in
+      (VMap.add node.cn_name (Box_n_node n_node) node_map, n_node)
+  | Some (Box_n_node n_node) -> (
+      (* by construction, these nodes have the same type, but I'm not sure how to maintain this invariant in node_map *)
+      let (CF_desc (n_in, n_out, _, _)) = n_node.nn_desc in
+      let (CF_desc (c_in, c_out, _, _)) = node.cn_desc in
+      match
+        (eq_ty n_in.cpatt_type c_in.cpatt_type, eq_nety n_out.cnepatt_type c_out.cnepatt_type)
+      with
+      | Some Refl, Some Refl -> (node_map, n_node)
+      | _ -> error dummy_loc (UnexpectedNNodeType node.cn_name))
+(* should not happen *)
 
-let norm_file ft = List.map norm_node ft
+and norm_node : type a b.
+    boxed_n_node VMap.t -> (a, b) c_node -> boxed_n_node VMap.t * (a, b) n_node =
+ fun node_map cnode ->
+  (* we will need to reconstruct the node signature, which implies to add clock information for all the added local vars *)
+  let (CF_desc (input, output, temp, n_abs_clocks)) = cnode.cn_desc in
+  let loc = cnode.cn_loc in
+
+  (* we will need to go back and forth from clock argument (i.e. referring to variables by their index) and actual clocks (referring to actual variables) *)
+  let rec clock_arg_to_clock = function
+    | CKA_var ckv -> CK_var ckv
+    | CKA_on (ack, b, io, ind) ->
+        let ck = clock_arg_to_clock ack in
+        let (Box_typed_var var) =
+          match io with
+          | Vinput -> nth_cpatt ind input loc
+          | Voutput -> nth_cnepatt ind output loc
+          | Vlocal -> nth_cpatt ind temp loc
+        in
+        begin match eq_bty (snd var) BTY_bool with
+        | Some Refl -> CK_on (ck, b, var)
+        | None -> error loc (InvalidClockArgType (fst var))
+        end
+  in
+
+  (* first, we build the map from ident to typed_var/clock/var_kind/index (and return the length of the patt)*)
+  let rec add_var_nepatt : type a.
+      (boxed_typed_var * clock * var_kind * int) VMap.t ->
+      a c_ne_patt ->
+      var_kind ->
+      int ->
+      (boxed_typed_var * clock * var_kind * int) VMap.t * int =
+   fun vars_map patt kind index ->
+    match patt.cnepatt_desc with
+    | CPNE_var ((id, bty), ck_a) ->
+        ( VMap.add id (Box_typed_var (id, bty), clock_arg_to_clock ck_a, kind, index) vars_map,
+          index + 1 )
+    | CPNE_cons ((id, bty), ck_a, nep) ->
+        let vars_map =
+          VMap.add id (Box_typed_var (id, bty), clock_arg_to_clock ck_a, kind, index) vars_map
+        in
+        add_var_nepatt vars_map nep kind (index + 1)
+  in
+  let add_var_patt : type a.
+      (boxed_typed_var * clock * var_kind * int) VMap.t ->
+      a c_patt ->
+      var_kind ->
+      (boxed_typed_var * clock * var_kind * int) VMap.t * int =
+   fun vars_map patt kind ->
+    match patt.cpatt_desc with
+    | CP_unit -> (vars_map, 0)
+    | CP_patt nep -> add_var_nepatt vars_map nep kind 0
+  in
+
+  let vars_map, _ = add_var_patt VMap.empty input Vinput in
+  let vars_map, _ = add_var_nepatt vars_map output Voutput 0 in
+  let vars_map, nvars = add_var_patt vars_map temp Vlocal in
+
+  (* then, we type all equations *)
+  let node_map, vars_map, vars_list, _, eq_list =
+    List.fold_left ceq_to_neq (node_map, vars_map, [], nvars, []) cnode.cn_equs
+  in
+
+  (* we reconstruct the new local signature *)
+  let rec clock_to_clock_arg = function
+    | CK_var ck_var -> CKA_var ck_var
+    | CK_on (ck, b, (id, _)) ->
+        let _, _, kind, index =
+          match VMap.find_opt id vars_map with
+          | Some s -> s
+          | None -> error loc (InvalidClockArgType id)
+        in
+        let ck_a = clock_to_clock_arg ck in
+        CKA_on (ck_a, b, kind, index)
+  in
+
+  let add_var (Box_c_patt patt) (Box_typed_var ((_, bty) as var), ck) =
+    let ck_a = clock_to_clock_arg ck in
+    let loc = patt.cpatt_loc in
+    let mk desc nty =
+      let nep = { cnepatt_desc = desc; cnepatt_type = nty; cnepatt_loc = loc } in
+      Box_c_patt { cpatt_desc = CP_patt nep; cpatt_type = TY_nty nty; cpatt_loc = loc }
+    in
+    match patt.cpatt_desc with
+    | CP_unit -> mk (CPNE_var (var, ck_a)) (NTY_bty bty)
+    | CP_patt nep -> mk (CPNE_cons (var, ck_a, nep)) (NTY_pair (bty, nep.cnepatt_type))
+  in
+
+  (* and we re-construct the signature with the new local variables, converting their clocks along the way *)
+  let (Box_c_patt n_temp) = List.fold_left add_var (Box_c_patt temp) vars_list in
+
+  ( node_map,
+    {
+      nn_name = cnode.cn_name;
+      nn_desc = CF_desc (input, output, n_temp, n_abs_clocks);
+      nn_equs = List.rev eq_list;
+      nn_loc = loc;
+    } )
+
+let norm_file node_list =
+  let _, node_list =
+    List.fold_left
+      (fun (node_map, node_list) (Box_c_node node) ->
+        let node_map, n_node = get_nnode node_map node in
+        (node_map, Box_n_node n_node :: node_list))
+      (VMap.empty, []) node_list
+  in
+  List.rev node_list

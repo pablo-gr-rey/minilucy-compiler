@@ -573,14 +573,15 @@ and clock_node : type a b.
   in
 
   (* build a map from stream variable to position in the input pattern (so that we can replace them to build the node signature) *)
-  let rec add_var_nep : type a. io -> (int * io) VMap.t -> a t_ne_patt -> int -> (int * io) VMap.t =
+  let rec add_var_nep : type a.
+      var_kind -> (int * var_kind) VMap.t -> a t_ne_patt -> int -> (int * var_kind) VMap.t =
    fun io_tp arg_map nep iArg ->
     match nep.tnepatt_desc with
     | TPNE_var (id, _) -> VMap.add id (iArg, io_tp) arg_map
     | TPNE_cons ((id, _), patt) ->
         add_var_nep io_tp (VMap.add id (iArg, io_tp) arg_map) patt (iArg + 1)
   in
-  let add_var : type a. io -> (int * io) VMap.t -> a t_patt -> (int * io) VMap.t =
+  let add_var : type a. var_kind -> (int * var_kind) VMap.t -> a t_patt -> (int * var_kind) VMap.t =
    fun io_tp arg_map patt ->
     match patt.tpatt_desc with TP_unit -> arg_map | TP_patt nep -> add_var_nep io_tp arg_map nep 0
   in

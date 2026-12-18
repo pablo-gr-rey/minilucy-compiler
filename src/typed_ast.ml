@@ -41,6 +41,7 @@ and _ const =
   | TC_int : int -> int const
   | TC_bool : bool -> bool const
   | TC_real : float -> float const
+  (* TODO: why do we need nil again?... *)
   (* at first, I had TC_nil : 'a bty -> 'a const which was more elegant, but the OCaml checker could not guess by itself that it entails that the type of a const is a bty *)
   | TC_nil_int : int const
   | TC_nil_bool : bool const

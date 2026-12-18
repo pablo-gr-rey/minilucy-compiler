@@ -50,13 +50,21 @@ let rec print_cexpr : type a. formatter -> a c_expr -> unit =
       fprintf fmt "%s@[(%a) {instancied with %a}@]" (prim_name p.cp_prim) (print_patt false false)
         patt print_insts (insts, 0)
 
+let rec print_c_ne_patt : type a. formatter -> a c_ne_patt -> unit =
+ fun fmt p ->
+  match p.cnepatt_desc with
+  | CPNE_var ((var, _), _) -> fprintf fmt "%a" Ident.print_full var
+  | CPNE_cons ((var, _), _, patt) -> fprintf fmt "%a, %a" Ident.print_full var print_c_ne_patt patt
+
+let print_c_patt : type a. formatter -> a c_patt -> unit =
+ fun fmt patt -> match patt.cpatt_desc with CP_patt p -> print_c_ne_patt fmt p | CP_unit -> ()
+
 let print_ceq fmt (CQ_eq (patt, expr)) =
   fprintf fmt "@[%a@] = @[%a@];" (print_ne_patt false) patt print_cexpr expr;
   let (NEC_shape (nec, _)) = expr.cexpr_clock in
   fprintf fmt "\t[%a]" print_neclocks nec
 
-let print_cnode : type a b. formatter -> (a, b) c_node -> unit =
- fun fmt node ->
+let print_cnode fmt node =
   let (CF_desc (input, output, vars, num_abs_var)) = node.cn_desc in
 
   let rec print_ne_signature : type a. formatter -> a c_ne_patt -> unit =

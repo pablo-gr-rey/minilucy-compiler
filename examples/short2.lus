@@ -1,4 +1,5 @@
 node count() returns (a: int);
 let
-   a = 0 -> 1 + pre a;
+   -- a = 0 -> 1 + pre a;
+   a = 0 -> 1;
 tel;

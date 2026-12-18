@@ -97,16 +97,18 @@ let
 tel;
 
 node test_if_merge(a: bool) returns (s1, s2: int);
+-- var e1: int; f1: int when a; f2: int when not a;
 let
     s1 = if a then count(true) else count(true);
     s2 = merge a (true -> count(true) when a) (false -> count(true) when not a);
+    -- e1 = count(true);
 tel;
 
-node regulator (cruise_speed, speed : real; rst : bool)
-returns (throttle : real);
-var delta, aux : real;
-let
-delta = cruise_speed - speed;
-throttle = delta * 10.0 + aux * 0.2;
-aux = if rst then delta else delta + pre aux;
-tel
+-- node regulator (cruise_speed, speed : real; rst : bool)
+-- returns (throttle : real);
+-- var delta, aux : real;
+-- let
+-- delta = cruise_speed -. speed;
+-- throttle = delta *. 10.0 +. aux *. 0.2;
+-- aux = if rst then delta else delta +. pre aux;
+-- tel
