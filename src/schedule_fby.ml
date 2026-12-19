@@ -7,15 +7,24 @@
 (* TODO: remove unnecessary duplication *)
 
 open Asttypes
+open Clocked_ast
 open Typed_ast
 open Norm_ast
+open Format
 
-type error = ScheduleFbyError of string
+type error = UnknownVar of Ident.t | DependencyError of n_eq | ScheduleFbyError of string
 
 exception Error of location * error
 
-let error loc fmt = Format.kasprintf (fun s -> raise (Error (loc, ScheduleFbyError s))) fmt
-let report fmt = function ScheduleFbyError s -> Format.fprintf fmt "%s" s
+let error loc err = raise (Error (loc, err))
+let error_ loc fmt = kasprintf (fun s -> raise (Error (loc, ScheduleFbyError s))) fmt
+
+let report fmt = function
+  | UnknownVar id -> fprintf fmt "internal error in norm: unknown variable %a" Ident.print id
+  | ScheduleFbyError s -> fprintf fmt "%s" s
+  | DependencyError eq ->
+      fprintf fmt "failed to schedule! found a depencency cycle including equation %a"
+        Norm_ast_printer.print_neq eq
 
 type node_status = Unseen | Current | Seen
 
@@ -27,65 +36,119 @@ end)
 
 module ISet = Set.Make (Int)
 
-let make_temp_var (locals : typed_var list ref) name ty ck : typed_var =
-  let n_var = (Ident.make name Ident.Stream, ty, ck) in
-  locals := n_var :: !locals;
-  n_var
+let find_var (vars_map, _) id loc =
+  match VMap.find_opt id vars_map with None -> error loc (UnknownVar id) | Some s -> s
 
-let duplicate_fby locals eqs =
-  let aux eq_list = function
-    | NEQ_fby (x, c, ne) ->
-        (* that's a lot of words just to say x = x'... *)
-        let ty = ne.nexpr_type and ck = ne.nexpr_clock and loc = ne.nexpr_loc in
-        let nx, _, _ = make_temp_var locals (x.name ^ "_tmp") ty ck in
-        let nx_ne =
-          { nexpr_desc = NE_ident nx; nexpr_type = ty; nexpr_loc = loc; nexpr_clock = ck }
-        in
-        let nx_nce =
-          { ncexpr_desc = NCE_expr nx_ne; ncexpr_type = ty; ncexpr_loc = loc; ncexpr_clock = ck }
-        in
-        NEQ_ce (x, nx_nce) :: NEQ_fby (nx, c, ne) :: eq_list
-    | eq -> eq :: eq_list
+let add_var (Box_c_patt patt) var ck_a =
+  let loc = patt.cpatt_loc in
+  let bty = snd var in
+  let mk desc nty =
+    let nep = { cnepatt_desc = desc; cnepatt_type = nty; cnepatt_loc = loc } in
+    Box_c_patt { cpatt_desc = CP_patt nep; cpatt_type = TY_nty nty; cpatt_loc = loc }
   in
-  List.fold_left aux [] eqs
+  match patt.cpatt_desc with
+  | CP_unit -> mk (CPNE_var (var, ck_a)) (NTY_bty bty)
+  | CP_patt nep -> mk (CPNE_cons (var, ck_a, nep)) (NTY_pair (bty, nep.cnepatt_type))
+
+(* create a new variable with the same type and clock as the given one, and return it *)
+(* we directly keep clock_arg (i.e. signature clocks) in our environment, because we can just re-use the same one for our new temporary variable *)
+let copy_var (vars_map, vars_patt) var =
+  let id, bty = var in
+  let (Box_c_patt { cpatt_loc = loc; _ }) = vars_patt in
+  let ck_a = find_var (vars_map, vars_patt) id loc in
+  let n_var = (Ident.make_w_id id.name Ident.Stream, bty) in
+  ((VMap.add (fst n_var) ck_a vars_map, add_var vars_patt n_var ck_a), n_var)
+
+(* just like normalization, we might need to add local variables, so we have to pass around the environment (one map from ident to clock_arg, and the pattern of local variables which we extend along the way) *)
+let duplicate_fby (vars_map, vars_patt) eqs =
+  let aux ((vars_map, vars_patt), eq_list) eq =
+    match eq with
+    | NEQ_fby (x, c, ne) ->
+        (* that's a lot of words just to say x = x'; x' = v fby ne... *)
+        let (vars_map, vars_patt), x' = copy_var (vars_map, vars_patt) x in
+        let bty = snd x in
+        let loc = ne.nexpr_loc in
+        let x'_ne =
+          {
+            nexpr_desc = NE_ident x';
+            nexpr_ty = bty;
+            nexpr_loc = loc;
+            nexpr_clock = ne.nexpr_clock;
+          }
+        in
+        let x'_nce =
+          {
+            ncexpr_desc = NCE_expr x'_ne;
+            ncexpr_ty = bty;
+            ncexpr_loc = loc;
+            ncexpr_clock = ne.nexpr_clock;
+          }
+        in
+        ((vars_map, vars_patt), NEQ_ce (x, x'_nce) :: NEQ_fby (x', c, ne) :: eq_list)
+    | eq -> ((vars_map, vars_patt), eq :: eq_list)
+  in
+  List.fold_left aux ((vars_map, vars_patt), []) eqs
 
 (* call f x for each x which the expression reads *)
 let rec iter_reads_ck f = function
-  | TC_base -> ()
-  | TC_when (ck, v) | TC_whennot (ck, v) ->
+  | CK_var _ -> ()
+  | CK_on (ck, _, (v, _)) ->
       f v;
       iter_reads_ck f ck
 
-let rec iter_reads_ned f = function
+let rec iter_reads_ned : type a. (Ident.t -> unit) -> a n_expr_desc -> unit =
+ fun f ned ->
+  match ned with
   | NE_const _ -> ()
-  | NE_ident x -> f x
+  | NE_ident (x, _) -> f x
   | NE_unop (_, ne) -> iter_reads_ne f ne
   | NE_binop (_, ne1, ne2) ->
       iter_reads_ne f ne1;
       iter_reads_ne f ne2
-  | NE_when (ne, _, x) ->
+  | NE_if (ne1, ne2, ne3) ->
+      iter_reads_ne f ne1;
+      iter_reads_ne f ne2;
+      iter_reads_ne f ne3
+  | NE_when (ne, _, (x, _)) ->
       f x;
       iter_reads_ne f ne
 
-and iter_reads_ne f ne =
-  iter_reads_ck f ne.nexpr_clock;
+and iter_reads_ne : type a. (Ident.t -> unit) -> a n_expr -> unit =
+ fun f ne ->
+  let ck = match (ne.nexpr_clock, ne.nexpr_ty) with NEC_shape (NECK_ck ck, _), _ -> ck | _ -> . in
+  iter_reads_ck f ck;
   iter_reads_ned f ne.nexpr_desc
 
-and iter_reads_nced f = function
+and iter_reads_nced : type a. (Ident.t -> unit) -> a n_cexpr_desc -> unit =
+ fun f nced ->
+  match nced with
   | NCE_expr ne -> iter_reads_ne f ne
-  | NCE_merge (x, nce1, nce2) ->
+  | NCE_merge ((x, _), nce1, nce2) ->
       f x;
       iter_reads_nce f nce1;
       iter_reads_nce f nce2
 
-and iter_reads_nce f nce =
-  iter_reads_ck f nce.ncexpr_clock;
+and iter_reads_nce : type a. (Ident.t -> unit) -> a n_cexpr -> unit =
+ fun f nce ->
+  let ck =
+    match (nce.ncexpr_clock, nce.ncexpr_ty) with NEC_shape (NECK_ck ck, _), _ -> ck | _ -> .
+  in
+  iter_reads_ck f ck;
   iter_reads_nced f nce.ncexpr_desc
+
+and iter_neepatt : type a. (Ident.t -> unit) -> a n_ne_expr_patt -> unit =
+ fun f nexpp ->
+  match nexpp with
+  | NEXPNEP_exp e -> iter_reads_ne f e
+  | NEXPNEP_patt (e, nep) ->
+      iter_reads_ne f e;
+      iter_neepatt f nep
 
 and iter_reads_eq f = function
   | NEQ_ce (_, nce) -> iter_reads_nce f nce
   | NEQ_fby (_, _, ne) -> iter_reads_ne f ne
-  | NEQ_app (_, _, nes) | NEQ_prim (_, _, nes) -> List.iter (iter_reads_ne f) nes
+  | NEQ_app (_, _, NEXPP_unit) -> ()
+  | NEQ_app (_, _, NEXPP_patt nexpp) -> iter_neepatt f nexpp
 
 let build_reads equs =
   (* returns a map from variable to sets of int (representing equations), where reads(x) is the set of equations which read the value of x *)
@@ -101,12 +164,13 @@ let build_reads equs =
   Array.iteri handle_eq equs;
   !reads
 
-let schedule_equs loc locals equs_l =
+let schedule_equs loc (vars_map, vars_patt) equs_l =
   (* this is mostly like scheduling.ml, except the dependencies are a bit different *)
 
   (* step 0: duplicate fby introducing temp variables *)
   (* since we will do a quite heavy use of equations as graph structure, it is more convenient to store them as integers and use an int-indexed graph *)
-  let equs = Array.of_list (duplicate_fby locals equs_l) in
+  let (_, vars_patt), equs_l = duplicate_fby (vars_map, vars_patt) equs_l in
+  let equs = Array.of_list equs_l in
   let n_equs = Array.length equs in
 
   (* step 1: for each var x, build the list of expression reading the value x *)
@@ -119,33 +183,57 @@ let schedule_equs loc locals equs_l =
   (* apply f i for all equations i which read the value of x *)
   let iter_reads f x = match VMap.find_opt x reads with None -> () | Some s -> ISet.iter f s in
 
+  let rec iter_patt : type a. (Ident.t -> unit) -> a t_ne_patt -> unit =
+   fun f nep ->
+    match nep.tnepatt_desc with
+    | TPNE_var (x, _) -> f x
+    | TPNE_cons ((x, _), nep') ->
+        f x;
+        iter_patt f nep'
+  in
+
   (* we need edges reads(x) -> x = v fby a and edges x+ = e+ -> reads(x+) *)
   let handle_eq i = function
-    | NEQ_ce (x, _) ->
+    | NEQ_ce ((x, _), _) ->
         (* x = e: we must add edges from eq to reads(x) *)
         iter_reads (fun j -> Graph.add_edge i j graph) x
-    | NEQ_fby (x, _, _) ->
+    | NEQ_fby ((x, _), _, _) ->
         (* x = v fby a: we must add edges from reads(x) to eq *)
         iter_reads (fun j -> Graph.add_edge j i graph) x
-    | NEQ_app (patt, _, _) | NEQ_prim (patt, _, _) ->
+    | NEQ_app (patt, _, _) ->
         (* x+ = f(e+): we must add edges from eq to all reads(x_i) *)
-        List.iter (fun x -> iter_reads (fun j -> Graph.add_edge i j graph) x) patt.tpatt_desc
+        iter_patt (fun x -> iter_reads (fun j -> Graph.add_edge i j graph) x) patt
   in
   Array.iteri handle_eq equs;
 
   (* step 3: construct a topological sort *)
   let topo =
-    match Graph.topo graph with
-    | Error n ->
-        error loc "failed to schedule! found a depencency cycle including equation %a"
-          Norm_ast_printer.print_neq equs.(n)
-    | Topo l -> l
+    match Graph.topo graph with Error n -> error loc (DependencyError equs.(n)) | Topo l -> l
   in
 
   (* step 4: rebuild the original graph *)
-  List.map (fun i -> equs.(i)) topo
+  (vars_patt, List.map (fun i -> equs.(i)) topo)
 
 let schedule node =
-  let locals = ref node.nn_local in
-  let equs = schedule_equs node.nn_loc locals node.nn_equs in
-  { node with nn_equs = equs; nn_local = !locals }
+  let (CF_desc (input, output, temp, n_abs_clock)) = node.nn_desc in
+
+  (* first, we build the map from ident to typed_var/clock/var_kind/index (and return the length of the patt)*)
+  let rec add_var_nepatt : type a. clock_arg VMap.t -> a c_ne_patt -> clock_arg VMap.t =
+   fun vars_map patt ->
+    match patt.cnepatt_desc with
+    | CPNE_var ((id, _), ck_a) -> VMap.add id ck_a vars_map
+    | CPNE_cons ((id, _), ck_a, nep) -> add_var_nepatt (VMap.add id ck_a vars_map) nep
+  in
+  let add_var_patt : type a. clock_arg VMap.t -> a c_patt -> clock_arg VMap.t =
+   fun vars_map patt ->
+    match patt.cpatt_desc with CP_unit -> vars_map | CP_patt nep -> add_var_nepatt vars_map nep
+  in
+
+  let vars_map = add_var_patt VMap.empty input in
+  let vars_map = add_var_nepatt vars_map output in
+  let vars_map = add_var_patt vars_map temp in
+
+  let Box_c_patt temp, equs = schedule_equs node.nn_loc (vars_map, Box_c_patt temp) node.nn_equs in
+  { node with nn_equs = equs; nn_desc = CF_desc (input, output, temp, n_abs_clock) }
+
+let schedule_boxed (Box_n_node node) = Box_n_node (schedule node)

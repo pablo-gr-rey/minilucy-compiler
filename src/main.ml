@@ -150,6 +150,8 @@ let () =
     end;
     if !sched_only then exit 0;
 
+    let simpl_nt = sched_nt in
+    (* TODO *)
     (*
     let simpl_nt = List.map Simpl_dataflow.simpl_dataflow sched_nt in
     if !verbose then begin
@@ -159,16 +161,18 @@ let () =
       Norm_ast_printer.print_node_list_std simpl_nt
     end;
     if !simpl_only then exit 0;
+    *)
 
-    let fby_sched_nt = List.map Schedule_fby.schedule simpl_nt in
+    let fby_sched_nt = List.map Schedule_fby.schedule_boxed simpl_nt in
     if !verbose then begin
       Format.printf "/**************************************/@.";
       Format.printf "/* FBY-Scheduled norm ast             */@.";
       Format.printf "/**************************************/@.";
-      Norm_ast_printer.print_node_list_std fby_sched_nt
+      Norm_ast_printer.print_nnode_list_std fby_sched_nt
     end;
     if !sched_fby_only then exit 0;
 
+    (*
     let objc_nt = List.map Objc.translate_node fby_sched_nt in
     if !verbose then begin
       Format.printf "/**************************************/@.";

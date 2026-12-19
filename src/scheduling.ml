@@ -1,6 +1,8 @@
 (* I changed this module to work on normalized lustre (because normalization might change the order of the equations) *)
 (* I also re-implemented the topological order, the one given was in O(n^2) *)
 
+(* TODO: add a verification pass to ensure the read property *)
+
 open Asttypes
 open Typed_ast
 open Norm_ast
