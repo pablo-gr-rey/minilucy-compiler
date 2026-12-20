@@ -85,9 +85,9 @@ let print_neq fmt = function
   | NEQ_ce ((var, _), nce) -> fprintf fmt "@[%a = @[%a@]@]" Ident.print var print_ncexpr nce
   | NEQ_fby ((var, _), cst, ne) ->
       fprintf fmt "@[%a = @[%a@] fby @[%a@]@]" Ident.print var print_const cst print_nexpr ne
-  | NEQ_app (patt, f, nep) ->
-      fprintf fmt "@[(%a) = @[%a (@[%a@])@]@]" (print_ne_patt false) patt Ident.print f.nn_name
-        print_nexpp nep
+  | NEQ_app (patt, f, nep, cks) ->
+      fprintf fmt "@[(%a) = @[%a (@[%a@])@] {instancied with %a}@]" (print_ne_patt false) patt
+        Ident.print f.nn_name print_nexpp nep print_insts (cks, 0)
 
 let print_nnode fmt node =
   let (CF_desc (input, output, vars, num_abs_var)) = node.nn_desc in

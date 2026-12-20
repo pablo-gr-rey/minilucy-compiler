@@ -172,8 +172,7 @@ let () =
     end;
     if !sched_fby_only then exit 0;
 
-    (*
-    let objc_nt = List.map Objc.translate_node fby_sched_nt in
+    let objc_nt = List.map Objc.translate_boxed_node fby_sched_nt in
     if !verbose then begin
       Format.printf "/**************************************/@.";
       Format.printf "/* Obj-C                              */@.";
@@ -182,6 +181,7 @@ let () =
     end;
     if !objc_only then exit 0;
 
+    (*
     if Option.is_some !main_node && !all_nodes then begin
       eprintf "Cannot specify both a main node and -all-nodes\n";
       exit 1
@@ -252,11 +252,10 @@ let () =
       Asttypes.report_loc l;
       eprintf "%a\n@." Scheduling.report e;
       exit 1
-      (*
-  | Simpl_dataflow.Error (l, e) ->
+  (* | Simpl_dataflow.Error (l, e) ->
       Asttypes.report_loc l;
       eprintf "%a\n@." Simpl_dataflow.report e;
-      exit 1
+      exit 1 *)
   | Schedule_fby.Error (l, e) ->
       Asttypes.report_loc l;
       eprintf "%a\n@." Schedule_fby.report e;
@@ -265,7 +264,7 @@ let () =
       Asttypes.report_loc l;
       eprintf "%a\n@." Objc.report e;
       exit 1
-  | C_utils.Error (l, e) ->
+  (* | C_utils.Error (l, e) ->
       Asttypes.report_loc l;
       eprintf "%a\n@." C_utils.report e;
       exit 1 *)

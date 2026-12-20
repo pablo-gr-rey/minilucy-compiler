@@ -77,7 +77,7 @@ let compute_write_read_neq eq reads = function
   | NEQ_fby _ ->
       reads
       (* we only consider instantaneous dependencies, and after normalization left-side is a constant *)
-  | NEQ_app (_, _, patt) ->
+  | NEQ_app (_, _, patt, _) ->
       let rec handle_nep : type a. ISet.t VMap.t -> a n_ne_expr_patt -> ISet.t VMap.t =
        fun reads nep ->
         match nep with
@@ -124,7 +124,7 @@ let schedule_equs loc equs_l =
 
   let handle_eq i = function
     | NEQ_ce ((x, _), _) | NEQ_fby ((x, _), _, _) -> add_edges i x
-    | NEQ_app (patt, _, _) -> iter_patt (add_edges i) patt
+    | NEQ_app (patt, _, _, _) -> iter_patt (add_edges i) patt
   in
   Array.iteri handle_eq equs;
 

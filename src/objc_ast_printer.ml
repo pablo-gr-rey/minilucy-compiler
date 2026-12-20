@@ -1,41 +1,86 @@
 open Format
 open Objc_ast
+open Asttypes
+open Typed_ast
+open Objc
 open Typed_ast_printer
 open Norm_ast_printer
 
-let print_tyvar fmt ((id, ty) : oc_var) =
-  fprintf fmt "@[<h>%a: %a@]" Ident.print id print_base_type ty
+let print_var vars_type fmt (id, _) =
+  match find_var dummy_loc vars_type id with
+  | Vlocal | Vinput | Voutput | Vclock -> fprintf fmt "@[%a@]" Ident.print_full id
+  | Vstate -> fprintf fmt "@[state(%a)@]" Ident.print_full id
 
-let print_inst_item fmt (id, node) = fprintf fmt "@[<h>%a: %a@]" Ident.print id Ident.print node
-let print_vlist = print_list print_tyvar "; "
+let print_inst_item fmt (Box_oc_node_inst (id, node)) =
+  fprintf fmt "@[<h>%a: %a@]" Ident.print id Ident.print_full node.nn_name
 
-let rec print_ocexpr fmt = function
+let rec print_ocexpr : type a. var_type VMap.t -> formatter -> a oc_expr -> unit =
+ fun vars_type fmt oce ->
+  match oce with
   | OCE_const c -> print_const fmt c
-  | OCE_var var -> Ident.print fmt var
-  | OCE_state var -> fprintf fmt "@[state(@[%a@])@]" Ident.print var
-  | OCE_unop (u, oce) -> fprintf fmt "@[%a (@[%a@])@]" print_unop u print_ocexpr oce
+  | OCE_var var -> print_var vars_type fmt var
+  | OCE_unop (u, oce) -> fprintf fmt "@[%a (@[%a@])@]" print_unop u (print_ocexpr vars_type) oce
   | OCE_binop (b, oce1, oce2) ->
-      fprintf fmt "@[(@[%a@]) %a (@[%a@])@]" print_ocexpr oce1 print_binop b print_ocexpr oce2
+      fprintf fmt "@[(@[%a@]) %a (@[%a@])@]" (print_ocexpr vars_type) oce1 print_binop b
+        (print_ocexpr vars_type) oce2
+  | OCE_if (cond, oce1, oce2) ->
+      fprintf fmt "@[if (@[%a@]) then (@[%a@]) else (@[%a@])@]" (print_ocexpr vars_type) cond
+        (print_ocexpr vars_type) oce1 (print_ocexpr vars_type) oce2
 
-and print_ocstmt fmt = function
-  | OCS_assign (var, oce) -> fprintf fmt "@[@[%a@] = @[%a@]@];" Ident.print var print_ocexpr oce
-  | OCS_state_assign (var, oce) ->
-      fprintf fmt "@[state(@[%a@]) = @[%a@]@];" Ident.print var print_ocexpr oce
-  | OCS_reset var -> fprintf fmt "@[@[%a@].reset()@];" Ident.print var
-  | OCS_step (vl, o, el) ->
-      fprintf fmt "@[(%a) = @[%a@].step(@[%a@])@];" (print_list Ident.print ",") vl Ident.print o
-        (print_list print_ocexpr ",") el
-  | OCS_prim (vl, f, el) ->
-      fprintf fmt "@[(%a) = @[%a@](@[%a@])@];" (print_list Ident.print ",") vl Ident.print f
-        (print_list print_ocexpr ",") el
-  | OCS_case (x, stmtT, stmtF) ->
-      fprintf fmt "@[<v>if (%a) {@;@[<v 2>  %a@]@;}@;else {@;@[<v 2>  %a@]@;}@]" Ident.print x
-        print_slist stmtT print_slist stmtF
+and print_ocneexpp : type a. var_type VMap.t -> formatter -> a oc_ne_expr_patt -> unit =
+ fun vars_type fmt nep ->
+  match nep with
+  | OCEXPNEP_exp oce -> (print_ocexpr vars_type) fmt oce
+  | OCEXPNEP_patt (oce, ocep) ->
+      fprintf fmt "%a, %a" (print_ocexpr vars_type) oce (print_ocneexpp vars_type) ocep
 
-and print_slist fmt sl = print_list_eol print_ocstmt "" fmt sl
+and print_ocexpp : type a. var_type VMap.t -> formatter -> a oc_expr_patt -> unit =
+ fun vars_type fmt nep ->
+  match nep with OCEXPP_unit -> () | OCEXPP_patt nenep -> print_ocneexpp vars_type fmt nenep
+
+and print_c_clock abs_clocks fmt (ck : Clocked_ast.clock) =
+  match ck with
+  | CK_var abs -> Ident.print_full fmt (fst abs_clocks.(abs))
+  | CK_on (ck', b, (id, _)) ->
+      fprintf fmt "%a on %s%a" (print_c_clock abs_clocks) ck'
+        (if b then "" else "not ")
+        Ident.print_full id
+
+and print_ocstmt vars_type abs_clocks fmt = function
+  | OCS_assign (var, oce) ->
+      fprintf fmt "@[@[%a@] = @[%a@]@];" (print_var vars_type) var (print_ocexpr vars_type) oce
+  | OCS_reset (inst, _) -> fprintf fmt "@[@[%a@].reset()@];" Ident.print_full inst
+  | OCS_step (v_patt, (inst, _), args, cks) ->
+      fprintf fmt "@[(%a) = @[%a@].step(@[%a@] {abs_clocks = %a})@];" (print_ne_patt false) v_patt
+        Ident.print_full inst (print_ocexpp vars_type) args
+        (print_list (print_c_clock abs_clocks) ", ")
+        cks
+  | OCS_case (var, stmtT, stmtF) ->
+      let print_else fmt () =
+        if stmtF <> [] then
+          fprintf fmt "@;else {@;@[<v 2>  %a@]@;}" (print_slist vars_type abs_clocks) stmtF
+      in
+      fprintf fmt "@[<v>if (%a) {@;@[<v 2>  %a@]@;}%a@]" (print_var vars_type) var
+        (print_slist vars_type abs_clocks)
+        stmtT print_else ()
+
+and print_slist vars_type abs_clocks fmt l =
+  print_list_eol (print_ocstmt vars_type abs_clocks) fmt l
+
+and print_v_sign vars_type fmt (Box_typed_var (id, bty)) =
+  match find_var dummy_loc vars_type id with
+  | Vinput | Voutput | Vlocal -> fprintf fmt "@[%a: %a@]" Ident.print_full id print_bty bty
+  | Vclock -> fprintf fmt "@[clock %a@]" Ident.print_full id (* should not happen anyway *)
+  | Vstate -> fprintf fmt "@[state(%a): %a@]" Ident.print_full id print_bty bty
+
+and print_abs_clocks fmt arr =
+  Array.iteri
+    (fun ind (id, _) ->
+      fprintf fmt "%a%s" Ident.print_full id (if ind < Array.length arr - 1 then ", " else ""))
+    arr
 
 let print_def fmt ocd =
-  let s_input, s_output, s_local, s_stmts = ocd.ocd_step in
+  let vars_type = ocd.ocd_vars_type in
   fprintf fmt
     "@[<v 2>machine %a =@;\
      memory @[<h>(%a)@]@;\
@@ -43,12 +88,21 @@ let print_def fmt ocd =
      reset () = {@;\
      @[<v 2>  %a@]@;\
      }@;\
-     step(@[<h>%a@]) returns (@[<h>%a@])@;\
+     step(@[<h>%a@]; {abs_clocks: @[%a@]}) returns (@[<h>%a@])@;\
      var (@[<h>%a@]) in {@;\
      @[<v 2>  %a@]@;\
      }@]"
-    Ident.print ocd.ocd_name print_vlist ocd.ocd_mem (print_list print_inst_item "; ") ocd.ocd_insts
-    print_slist ocd.ocd_reset print_vlist s_input print_vlist s_output print_vlist s_local
-    print_slist s_stmts
+    Ident.print ocd.ocd_name
+    (print_list (print_v_sign vars_type) "; ")
+    (List.of_seq (TVSet.to_seq ocd.ocd_mem))
+    (print_list print_inst_item "; ") ocd.ocd_insts
+    (print_slist vars_type ocd.ocd_abs_clocks)
+    ocd.ocd_reset (print_patt true false) ocd.ocd_input print_abs_clocks ocd.ocd_abs_clocks
+    (print_ne_patt true) ocd.ocd_output
+    (print_list (print_v_sign vars_type) "; ")
+    (List.of_seq (TVSet.to_seq ocd.ocd_vars))
+    (print_slist vars_type ocd.ocd_abs_clocks)
+    ocd.ocd_stmts
 
-let print_def_list_std defs = List.iter (fun d -> Format.printf "%a@\n@." print_def d) defs
+let print_def_list_std defs =
+  List.iter (fun (Box_oc_definition d) -> Format.printf "%a@\n@." print_def d) defs

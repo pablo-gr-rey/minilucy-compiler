@@ -484,7 +484,7 @@ and get_cnode : type a b.
       (VMap.add node.en_name (Box_c_node cnode) node_map, cnode)
   | Some (Box_c_node cnode) -> (
       (* by construction, these nodes have the same type, but I'm not sure how to maintain this invariant in node_map *)
-      let (EN_desc (e_in, e_out, _)) = node.en_desc in
+      let (TN_desc (e_in, e_out, _)) = node.en_desc in
       let (CF_desc (c_in, c_out, _, _)) = cnode.cn_desc in
       match
         (eq_ty e_in.tpatt_type c_in.cpatt_type, eq_nety e_out.tnepatt_type c_out.cnepatt_type)
@@ -543,7 +543,7 @@ and clock_node : type a b.
   let env = VarEnv.empty () in
 
   (* maps input, output & temp variables to their own fresh clock variable *)
-  let (EN_desc (input, output, temp)) = node.en_desc in
+  let (TN_desc (input, output, temp)) = node.en_desc in
 
   (* introduce fresh variables for the input, output and temp vars *)
   let rec add_var_nepatt : type a. abs_clock VMap.t -> a t_ne_patt -> abs_clock VMap.t =

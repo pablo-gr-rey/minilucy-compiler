@@ -18,11 +18,10 @@ and (_, _) e_typed_func =
 and 'a e_expr = { eexpr_desc : 'a e_expr_desc; eexpr_ty : 'a nety; eexpr_loc : location }
 and boxed_e_expr = Box_e_expr : 'a e_expr -> boxed_e_expr
 and e_equation = EQ_eq : 'a t_ne_patt * 'a e_expr -> e_equation
-and (_, _) e_node_desc = EN_desc : 'a t_patt * 'b t_ne_patt * 'c t_patt -> ('a, 'b) e_node_desc
 
 and ('a, 'b) e_node = {
   en_name : Ident.t;
-  en_desc : ('a, 'b) e_node_desc;
+  en_desc : ('a, 'b) t_node_desc;
   en_equs : e_equation list;
   en_loc : location;
 }

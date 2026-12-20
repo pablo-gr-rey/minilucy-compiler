@@ -4,7 +4,13 @@ let
    -- a = 0 -> 1;
 tel;
 
-node fbby() returns (x, y: int);
+node copy(a, b: int) returns (x, y: int);
 let
-   (x, y) = (1 fby y, 0 fby x);
+   x = a;
+   y = b;
+tel;
+
+node test_clock(a: int; c: bool) returns (x, y: int);
+let
+   (x, y) = copy(a when not c, a when c);
 tel;

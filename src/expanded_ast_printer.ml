@@ -30,7 +30,7 @@ let print_enode : type a b. formatter -> (a, b) e_node -> unit =
     | TP_patt p -> fprintf fmt "var %a@;" (print_ne_patt_desc true) p.tnepatt_desc
     | TP_unit -> ()
   in
-  let (EN_desc (input, output, local)) = nd.en_desc in
+  let (TN_desc (input, output, local)) = nd.en_desc in
   fprintf fmt "@[<v>node %a(@[%a@])@;returns @[(%a)@]@;%alet@[<v 4>@;%a@]@;tel@]" Ident.print_full
     nd.en_name (print_patt true false) input (print_ne_patt true) output print_var local
     (print_list_eol print_eeq) nd.en_equs

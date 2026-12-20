@@ -155,7 +155,7 @@ and get_enode : type a b.
   | Some (Box_e_node enode) -> (
       (* by construction, these nodes have the same type, but I'm not sure how to maintain this invariant in node_map *)
       let (TN_desc (t_in, t_out, _)) = node.tn_desc in
-      let (EN_desc (e_in, e_out, _)) = enode.en_desc in
+      let (TN_desc (e_in, e_out, _)) = enode.en_desc in
       match
         (eq_ty t_in.tpatt_type e_in.tpatt_type, eq_nety t_out.tnepatt_type e_out.tnepatt_type)
       with
@@ -180,7 +180,7 @@ and expand_node : type a b.
   ( node_map,
     {
       en_name = node.tn_name;
-      en_desc = EN_desc (input, output, n_locs);
+      en_desc = TN_desc (input, output, n_locs);
       en_equs = List.rev n_equs;
       en_loc = node.tn_loc;
     } )

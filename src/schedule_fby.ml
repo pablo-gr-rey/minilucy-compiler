@@ -61,7 +61,7 @@ let copy_var (vars_map, vars_patt) var =
 
 (* just like normalization, we might need to add local variables, so we have to pass around the environment (one map from ident to clock_arg, and the pattern of local variables which we extend along the way) *)
 let duplicate_fby (vars_map, vars_patt) eqs =
-  let aux ((vars_map, vars_patt), eq_list) eq =
+  let aux eq ((vars_map, vars_patt), eq_list) =
     match eq with
     | NEQ_fby (x, c, ne) ->
         (* that's a lot of words just to say x = x'; x' = v fby ne... *)
@@ -87,7 +87,7 @@ let duplicate_fby (vars_map, vars_patt) eqs =
         ((vars_map, vars_patt), NEQ_ce (x, x'_nce) :: NEQ_fby (x', c, ne) :: eq_list)
     | eq -> ((vars_map, vars_patt), eq :: eq_list)
   in
-  List.fold_left aux ((vars_map, vars_patt), []) eqs
+  List.fold_right aux eqs ((vars_map, vars_patt), [])
 
 (* call f x for each x which the expression reads *)
 let rec iter_reads_ck f = function
@@ -147,8 +147,8 @@ and iter_neepatt : type a. (Ident.t -> unit) -> a n_ne_expr_patt -> unit =
 and iter_reads_eq f = function
   | NEQ_ce (_, nce) -> iter_reads_nce f nce
   | NEQ_fby (_, _, ne) -> iter_reads_ne f ne
-  | NEQ_app (_, _, NEXPP_unit) -> ()
-  | NEQ_app (_, _, NEXPP_patt nexpp) -> iter_neepatt f nexpp
+  | NEQ_app (_, _, NEXPP_unit, _) -> ()
+  | NEQ_app (_, _, NEXPP_patt nexpp, _) -> iter_neepatt f nexpp
 
 let build_reads equs =
   (* returns a map from variable to sets of int (representing equations), where reads(x) is the set of equations which read the value of x *)
@@ -200,7 +200,7 @@ let schedule_equs loc (vars_map, vars_patt) equs_l =
     | NEQ_fby ((x, _), _, _) ->
         (* x = v fby a: we must add edges from reads(x) to eq *)
         iter_reads (fun j -> Graph.add_edge j i graph) x
-    | NEQ_app (patt, _, _) ->
+    | NEQ_app (patt, _, _, _) ->
         (* x+ = f(e+): we must add edges from eq to all reads(x_i) *)
         iter_patt (fun x -> iter_reads (fun j -> Graph.add_edge i j graph) x) patt
   in

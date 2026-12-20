@@ -79,7 +79,8 @@ and 'a n_expr_patt =
 type n_eq =
   | NEQ_ce : 'a typed_var * 'a n_cexpr -> n_eq (* x = ce *)
   | NEQ_fby : 'a typed_var * 'a const * 'a n_expr -> n_eq (* x = c fby e *)
-  | NEQ_app : 'b t_ne_patt * ('a, 'b) n_node * 'a n_expr_patt -> n_eq (* x+ = f(e+) *)
+  | NEQ_app : 'b t_ne_patt * ('a, 'b) n_node * 'a n_expr_patt * clock list -> n_eq
+(* x+ = f(e+), along with the instantiated clocks corresponding to the function signature *)
 
 and ('a, 'b) n_node = {
   nn_name : Ident.t;

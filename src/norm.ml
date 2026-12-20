@@ -329,13 +329,13 @@ let rec single_texpr_to_nexpr : type a.
           (env, mk_id_expr ~n_env:env temp)
       | _ -> .
       end
-  | CE_app (CTYF_node cnode, args, _) ->
+  | CE_app (CTYF_node cnode, args, cks) ->
       (* since we know that the function returns a bty, we need one new temporary var, and to add a new equation temp = f(args); return temp *)
       let env, temp = add_var bty ck in
       let node_map, vars_map, vars_list, nvars, eq_list = env in
       let node_map, n_node = get_nnode node_map cnode in
       let nep = { tnepatt_desc = TPNE_var temp; tnepatt_type = NTY_bty bty; tnepatt_loc = loc } in
-      let eq = NEQ_app (nep, n_node, mk_ids_nexprpatt args) in
+      let eq = NEQ_app (nep, n_node, mk_ids_nexprpatt args, cks) in
       let env = add_eq eq (node_map, vars_map, vars_list, nvars, eq_list) in
       (env, mk_id_expr ~n_env:env temp)
   | CE_pair _ ->
@@ -459,11 +459,11 @@ and ceq_to_neq env (CQ_eq (vars, expr)) =
       let env, ncexpr1 = single_texpr_to_ncexpr env bty expr1 in
       let env = add_eq (NEQ_ce (x, ncexpr1)) env in
       ceq_to_neq env (CQ_eq (nep, rest))
-  | _, CE_app (CTYF_node cnode, args, _), _ ->
+  | _, CE_app (CTYF_node cnode, args, cks), _ ->
       let node_map, vars_map, vars_list, nvars, eq_list = env in
       let node_map, nnode = get_nnode node_map cnode in
       let env = (node_map, vars_map, vars_list, nvars, eq_list) in
-      add_eq (NEQ_app (vars, nnode, mk_ids_nexprpatt args)) env
+      add_eq (NEQ_app (vars, nnode, mk_ids_nexprpatt args, cks)) env
   | TPNE_var x, _, NTY_bty bty ->
       let env, ncexpr = single_texpr_to_ncexpr env bty expr in
       add_eq (NEQ_ce (x, ncexpr)) env

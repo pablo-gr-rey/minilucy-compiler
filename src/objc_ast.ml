@@ -1,35 +1,75 @@
 open Asttypes
+open Typed_ast
+open Norm_ast
+open Clocked_ast
 
-type oc_var = Ident.t * base_ty
+type var_type = Vinput | Voutput | Vlocal | Vstate | Vclock
 
-and oc_expr =
-  | OCE_const of const
-  | OCE_var of Ident.t (* local variable x *)
-  | OCE_state of Ident.t (* state variable x *)
-  | OCE_unop of unop * oc_expr
-  | OCE_binop of binop * oc_expr * oc_expr
+module VMap = Map.Make (struct
+  type t = Ident.t
+
+  let compare (v1 : Ident.t) (v2 : Ident.t) = compare v1.id v2.id
+end)
+
+module TVSet = Set.Make (struct
+  type t = boxed_typed_var
+
+  let compare (Box_typed_var (id1, _)) (Box_typed_var (id2, _)) = compare id1 id2
+end)
+
+(* here, variables can be either local or state *)
+
+(* a node instance is defined by its name and its original node*)
+type ('a, 'b) oc_node_inst = Ident.t * ('a, 'b) n_node
+and boxed_oc_node_inst = Box_oc_node_inst : ('a, 'b) oc_node_inst -> boxed_oc_node_inst
+
+type _ oc_expr =
+  | OCE_const : 'a const -> 'a oc_expr
+  | OCE_var : 'a typed_var -> 'a oc_expr (* local or state variable x *)
+  | OCE_unop : ('a, 'b) unop * 'a oc_expr -> 'b oc_expr
+  | OCE_binop : ('a, 'b, 'c) binop * 'a oc_expr * 'b oc_expr -> 'c oc_expr
+  | OCE_if : bool oc_expr * 'a oc_expr * 'a oc_expr -> 'a oc_expr
 
 and oc_stmt =
-  | OCS_assign of Ident.t * oc_expr (* assignment of a local variable x *)
-  | OCS_state_assign of Ident.t * oc_expr (* assignment of a state variable x *)
-  | OCS_reset of Ident.t (* o.reset() *)
-  | OCS_step of Ident.t list * Ident.t * oc_expr list (* (x_1, ..., x_k) = o.step(e_1, ..., e_l) *)
-  | OCS_prim of Ident.t list * Ident.t * oc_expr list (* (x_1, ..., x_k) = prim(e_1, ..., e_l) *)
-  | OCS_case of Ident.t * oc_stmt list * oc_stmt list (* if (x) {s_1} else {s_2} *)
+  | OCS_assign :
+      'a typed_var * 'a oc_expr
+      -> oc_stmt (* assignment of a local or state variable x *)
+  | OCS_reset : ('a, 'b) oc_node_inst -> oc_stmt (* o.reset() *)
+  | OCS_step :
+      'b t_ne_patt * ('a, 'b) oc_node_inst * 'a oc_expr_patt * clock list
+      -> oc_stmt (* (x_1, ..., x_k) = o.step(e_1, ..., e_l, ck_1, ..., ck_m) *)
+  | OCS_case of bool typed_var * oc_stmt list * oc_stmt list (* if (x) {s_1} else {s_2} *)
 
-and oc_definition = {
+and 'a oc_ne_expr_patt =
+  | OCEXPNEP_exp : 'a oc_expr -> 'a oc_ne_expr_patt
+  | OCEXPNEP_patt : 'a oc_expr * 'b oc_ne_expr_patt -> ('a * 'b) oc_ne_expr_patt
+
+and 'a oc_expr_patt =
+  | OCEXPP_unit : unit oc_expr_patt
+  | OCEXPP_patt : 'a oc_ne_expr_patt -> 'a oc_expr_patt
+
+and ('a, 'b) oc_definition = {
   ocd_name : Ident.t; (* f *)
-  ocd_mem : oc_var list; (* m *)
-  ocd_insts : (Ident.t * Ident.t) list; (* j: list of (o: f) *)
+  ocd_mem : TVSet.t; (* m *)
+  ocd_insts : boxed_oc_node_inst list; (* j: list of (o: f) *)
   ocd_reset : oc_stmt list; (* reset() = S *)
-  ocd_step : oc_var list * oc_var list * oc_var list * oc_stmt list;
-      (* step(pat) returns (p) = var (p) in S *)
+  ocd_input : 'a t_patt; (* input signature *)
+  ocd_output : 'b t_ne_patt; (* output signature *)
+  ocd_vars : TVSet.t; (* local variables *)
+  ocd_vars_type : var_type VMap.t;
+      (* for each temp variable, whether it is an input, output, state or temp var (redundant but useful) *)
+  ocd_abs_clocks : bool typed_var array; (* list of clock arguments *)
+  ocd_stmts : oc_stmt list; (* step(input) returns (output) = var (vars) in S *)
 }
 
+and boxed_oc_definition = Box_oc_definition : ('a, 'b) oc_definition -> boxed_oc_definition
+
 and oc_context = {
-  occ_mem : oc_var list;
+  occ_mem : TVSet.t;
   occ_init : oc_stmt list;
-  occ_insts : (Ident.t * Ident.t) list;
-  occ_vars : oc_var list;
-  occ_instrs : oc_stmt list;
+  occ_insts : boxed_oc_node_inst list;
+  occ_vars : TVSet.t;
+  occ_stmts : oc_stmt list;
+  occ_vars_type : (var_type * clock) VMap.t;
+  occ_abs_clocks : bool typed_var array;
 }

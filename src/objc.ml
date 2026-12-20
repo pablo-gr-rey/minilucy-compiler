@@ -1,86 +1,111 @@
 open Asttypes
 open Typed_ast
 open Norm
+open Clocked_ast
 open Objc_ast
 open Norm_ast
+open Format
 
-type error = ObjcError of string
+type error =
+  | UnknownVar of Ident.t
+  | InvalidClockIndex of int
+  | InvalidClockArgType of Ident.t
+  | NonStateFby of Ident.t
+  | ObjcError of string
 
 exception Error of location * error
 
-let error loc fmt = Format.kasprintf (fun s -> raise (Error (loc, ObjcError s))) fmt
-let report fmt = function ObjcError s -> Format.fprintf fmt "%s" s
-let tvar_to_ocvar ((id, ty, _) : typed_var) : oc_var = (id, ty)
+let error loc err = raise (Error (loc, err))
+let error_other loc fmt = kasprintf (fun s -> raise (Error (loc, ObjcError s))) fmt
 
-let rec control ck instr =
+let report fmt = function
+  | UnknownVar id -> fprintf fmt "internal error in objc: unknown variable %a" Ident.print id
+  | InvalidClockIndex i ->
+      fprintf fmt "internal error in objc: clock index %d out of range of abstract clocks" i
+  | InvalidClockArgType id ->
+      fprintf fmt "internal error in norm: clock signature refers to non-boolean variable %a"
+        Ident.print_full id
+  | NonStateFby id ->
+      fprintf fmt
+        "internal error in objc: variable %a is on the left side of an FBY equation, but is not a \
+         state variable"
+        Ident.print id
+  | ObjcError s -> fprintf fmt "%s" s
+
+let find_var loc vars_type id =
+  match VMap.find_opt id vars_type with None -> error loc (UnknownVar id) | Some s -> s
+
+let rec control ctx ck instr =
   match ck with
-  | TC_base -> instr
-  | TC_when (ck, v) -> control ck (OCS_case (v, [ instr ], []))
-  | TC_whennot (ck, v) -> control ck (OCS_case (v, [], [ instr ]))
+  | CK_var abs_ck -> OCS_case (ctx.occ_abs_clocks.(abs_ck), [ instr ], [])
+  | CK_on (ck', true, v) -> control ctx ck' (OCS_case (v, [ instr ], []))
+  | CK_on (ck', false, v) -> control ctx ck' (OCS_case (v, [], [ instr ]))
 
-let rec translate_expr ctx vars ne =
+let rec translate_expr : type a. oc_context -> a n_expr -> a oc_expr =
+ fun ctx ne ->
   match ne.nexpr_desc with
   | NE_const c -> OCE_const c
-  | NE_ident x ->
-      if List.exists (fun (var, _) -> x = var) ctx.occ_mem then OCE_state x
-      else begin
-        if not (VMap.mem x vars) then error ne.nexpr_loc "unknown variable %a" Ident.print x;
-        OCE_var x
-      end
+  | NE_ident x -> OCE_var x
   | NE_unop (u, ne) ->
-      let oce = translate_expr ctx vars ne in
+      let oce = translate_expr ctx ne in
       OCE_unop (u, oce)
   | NE_binop (b, ne1, ne2) ->
-      let oce1 = translate_expr ctx vars ne1 and oce2 = translate_expr ctx vars ne2 in
+      let oce1 = translate_expr ctx ne1 and oce2 = translate_expr ctx ne2 in
       OCE_binop (b, oce1, oce2)
-  | NE_when (ne, _, _) -> translate_expr ctx vars ne
-(* here, we drop the when and the variable because the clock is already taken into account (the whole expression will end up in a case) *)
+  | NE_when (ne, _, _) -> translate_expr ctx ne
+  (* here, we drop the when and the variable because the clock is already taken into account (the whole expression will end up in a case) *)
+  | NE_if (cond, ne1, ne2) ->
+      let oce_cond = translate_expr ctx cond
+      and oce1 = translate_expr ctx ne1
+      and oce2 = translate_expr ctx ne2 in
+      OCE_if (oce_cond, oce1, oce2)
 
-let rec translate_assign ctx vars x nce =
+let rec translate_assign ctx x nce =
   match nce.ncexpr_desc with
-  | NCE_expr ne -> OCS_assign (x, translate_expr ctx vars ne)
+  | NCE_expr ne -> OCS_assign (x, translate_expr ctx ne)
   | NCE_merge (var, nceT, nceF) ->
-      OCS_case (var, [ translate_assign ctx vars x nceT ], [ translate_assign ctx vars x nceF ])
+      OCS_case (var, [ translate_assign ctx x nceT ], [ translate_assign ctx x nceF ])
 
-let translate_eq vars eq ctx =
+let rec translate_ne_patt : type a. oc_context -> a n_ne_expr_patt -> a oc_ne_expr_patt =
+ fun ctx nep ->
+  match nep with
+  | NEXPNEP_exp e -> OCEXPNEP_exp (translate_expr ctx e)
+  | NEXPNEP_patt (e, nep') -> OCEXPNEP_patt (translate_expr ctx e, translate_ne_patt ctx nep')
+
+let translate_patt : type a. oc_context -> a n_expr_patt -> a oc_expr_patt =
+ fun ctx p ->
+  match p with NEXPP_unit -> OCEXPP_unit | NEXPP_patt e -> OCEXPP_patt (translate_ne_patt ctx e)
+
+let translate_eq eq ctx =
   match eq with
   | NEQ_ce (x, nce) ->
-      {
-        ctx with
-        occ_instrs = control nce.ncexpr_clock (translate_assign ctx vars x nce) :: ctx.occ_instrs;
-      }
+      let ck = match (nce.ncexpr_clock, snd x) with NEC_shape (NECK_ck ck, _), _ -> ck | _ -> . in
+      { ctx with occ_stmts = control ctx ck (translate_assign ctx x nce) :: ctx.occ_stmts }
   | NEQ_fby (x, c, ne) ->
-      let x_var, ck, typ = VMap.find x vars in
-      if typ = V_input then
-        error ne.nexpr_loc
-          "variable %a assigned to a fby expression should be a local variable, but got an input"
-          Ident.print x;
-      if typ = V_output then (* TODO? output variables could be left hand side of fbys *)
-        error ne.nexpr_loc
-          "variable %a assigned to a fby expression should be a local variable, but got an output"
-          Ident.print x;
+      (* replace x (which should be a local variable) by a state variable, and add it to the memory *)
+      let id, _ = x in
+      let loc = ne.nexpr_loc in
+      let ty, ck = find_var loc ctx.occ_vars_type id in
+      if ty <> Vlocal then error loc (NonStateFby id);
+      let update = function None -> error loc (UnknownVar id) | Some _ -> Some (Vstate, ck) in
       {
         ctx with
-        occ_mem = x_var :: ctx.occ_mem;
-        occ_init = OCS_state_assign (x, OCE_const c) :: ctx.occ_init;
-        occ_vars = List.filter (fun (var, _) -> x <> var) ctx.occ_vars;
-        occ_instrs = control ck (OCS_state_assign (x, translate_expr ctx vars ne)) :: ctx.occ_instrs;
+        occ_mem = TVSet.add (Box_typed_var x) ctx.occ_mem;
+        occ_init = OCS_assign (x, OCE_const c) :: ctx.occ_init;
+        occ_vars = TVSet.remove (Box_typed_var x) ctx.occ_vars;
+        occ_stmts = control ctx ck (OCS_assign (x, translate_expr ctx ne)) :: ctx.occ_stmts;
+        occ_vars_type = VMap.update id update ctx.occ_vars_type;
       }
-  | NEQ_app (pat, f, nel) ->
-      let ocel = List.map (translate_expr ctx vars) nel in
-      let o = Ident.make_w_id f.name Object in
-      let ck = List.hd pat.tpatt_clock in
-      (* in our simplified model, all input/output are on the same clock *)
+  | NEQ_app (patt, f, args, insts_ck) ->
+      let oce_args = translate_patt ctx args in
+      let o = (Ident.make_w_id f.nn_name.name Object, f) in
+      (* TODO: to include less IF's, if the function has only one clock argument, we could move it to base and here control the step call on this clock instead *)
       {
         ctx with
         occ_init = OCS_reset o :: ctx.occ_init;
-        occ_insts = (o, f) :: ctx.occ_insts;
-        occ_instrs = control ck (OCS_step (pat.tpatt_desc, o, ocel)) :: ctx.occ_instrs;
+        occ_insts = Box_oc_node_inst o :: ctx.occ_insts;
+        occ_stmts = OCS_step (patt, o, oce_args, insts_ck) :: ctx.occ_stmts;
       }
-  | NEQ_prim (pat, f, nel) ->
-      let ocel = List.map (translate_expr ctx vars) nel in
-      let ck = List.hd pat.tpatt_clock in
-      { ctx with occ_instrs = control ck (OCS_prim (pat.tpatt_desc, f, ocel)) :: ctx.occ_instrs }
 
 let rec join_stmt = function
   | [] -> []
@@ -90,37 +115,110 @@ let rec join_stmt = function
       join_stmt (merged :: l)
   | s :: l -> s :: join_stmt l
 
+let rec list_of_nepatt : type a. a c_ne_patt -> boxed_typed_var list =
+ fun nep ->
+  match nep.cnepatt_desc with
+  | CPNE_var (x, _) -> [ Box_typed_var x ]
+  | CPNE_cons (x, _, nep') -> Box_typed_var x :: list_of_nepatt nep'
+
+let list_of_patt : type a. a c_patt -> boxed_typed_var list =
+ fun ne -> match ne.cpatt_desc with CP_unit -> [] | CP_patt nep -> list_of_nepatt nep
+
+let rec tnepatt_of_cnepatt : type a. a c_ne_patt -> a t_ne_patt =
+ fun nep ->
+  let mk desc =
+    { tnepatt_desc = desc; tnepatt_type = nep.cnepatt_type; tnepatt_loc = nep.cnepatt_loc }
+  in
+  match nep.cnepatt_desc with
+  | CPNE_var (x, _) -> mk (TPNE_var x)
+  | CPNE_cons (x, _, nep') -> mk (TPNE_cons (x, tnepatt_of_cnepatt nep'))
+
+let tpatt_of_cpatt : type a. a c_patt -> a t_patt =
+ fun patt ->
+  let mk desc = { tpatt_desc = desc; tpatt_type = patt.cpatt_type; tpatt_loc = patt.cpatt_loc } in
+  match patt.cpatt_desc with
+  | CP_unit -> mk TP_unit
+  | CP_patt nep -> mk (TP_patt (tnepatt_of_cnepatt nep))
+
 let translate_node node =
+  let (CF_desc (input, output, vars, n_abs_clocks)) = node.nn_desc in
+  let loc = node.nn_loc in
+
+  (* first, we build the map from ident to var_type and instantiated clock *)
+  (* we will need to go back and forth from clock argument (i.e. referring to variables by their index) and actual clocks (referring to actual variables) *)
+  let rec clock_arg_to_clock = function
+    | CKA_var ckv -> CK_var ckv
+    | CKA_on (ack, b, io, ind) ->
+        let ck = clock_arg_to_clock ack in
+        let (Box_typed_var var) =
+          match io with
+          | Vinput -> Clocking.nth_cpatt ind input loc
+          | Voutput -> Clocking.nth_cnepatt ind output loc
+          | Vlocal -> Clocking.nth_cpatt ind vars loc
+        in
+        begin match eq_bty (snd var) BTY_bool with
+        | Some Refl -> CK_on (ck, b, var)
+        | None -> error loc (InvalidClockArgType (fst var))
+        end
+  in
+
+  (* PABLI ICI *)
+  let rec add_var_nepatt : type a.
+      (var_type * clock) VMap.t -> a c_ne_patt -> var_type -> (var_type * clock) VMap.t =
+   fun vars_map patt kind ->
+    match patt.cnepatt_desc with
+    | CPNE_var ((id, _), ck_a) -> VMap.add id (kind, clock_arg_to_clock ck_a) vars_map
+    | CPNE_cons ((id, _), ck_a, nep) ->
+        let vars_map = VMap.add id (kind, clock_arg_to_clock ck_a) vars_map in
+        add_var_nepatt vars_map nep kind
+  in
+  let add_var_patt : type a.
+      (var_type * clock) VMap.t -> a c_patt -> var_type -> (var_type * clock) VMap.t =
+   fun vars_map patt kind ->
+    match patt.cpatt_desc with
+    | CP_unit -> vars_map
+    | CP_patt nep -> add_var_nepatt vars_map nep kind
+  in
+
+  let vars_map = add_var_patt VMap.empty input Vinput in
+  let vars_map = add_var_nepatt vars_map output Voutput in
+  let vars_map = add_var_patt vars_map vars Vlocal in
+
+  let mk_clock_var i : bool typed_var =
+    (Ident.make ("ck_" ^ string_of_int i) Ident.Stream, BTY_bool)
+  in
+  let abs_clocks = Array.init n_abs_clocks mk_clock_var in
+
+  let add_ck vars_map (id, _) = VMap.add id (Vclock, CK_var (-1)) vars_map in
+  (* clocks instances have no well-defined clocks as they do not correspond to a lustre stream *)
+  let vars_map = Array.fold_left add_ck vars_map abs_clocks in
+
   let init_ctx =
     {
-      occ_mem = [];
+      occ_mem = TVSet.empty;
       occ_init = [];
       occ_insts = [];
-      occ_vars = List.map tvar_to_ocvar node.nn_local;
-      occ_instrs = [];
+      occ_vars = TVSet.of_list (list_of_patt vars);
+      occ_stmts = [];
+      occ_vars_type = vars_map;
+      occ_abs_clocks = abs_clocks;
     }
   in
 
-  let add_var kind vars (v : typed_var) =
-    let id, _, ck = v in
-    let ocv = tvar_to_ocvar v in
-    VMap.add id (ocv, ck, kind) vars
-  in
-  let vars = List.fold_left (add_var V_input) VMap.empty node.nn_input in
-  let vars = List.fold_left (add_var V_output) vars node.nn_output in
-  let vars = List.fold_left (add_var V_local) vars node.nn_local in
-
   (* we must fold from end to beginning!! this way, state variables are necessarily written to (with fby) before they get read, and they appear correctly in the context *)
-  let ctx = List.fold_right (translate_eq vars) node.nn_equs init_ctx in
+  let ctx = List.fold_right translate_eq node.nn_equs init_ctx in
 
   {
     ocd_name = node.nn_name;
     ocd_mem = ctx.occ_mem;
     ocd_insts = ctx.occ_insts;
     ocd_reset = ctx.occ_init;
-    ocd_step =
-      ( List.map tvar_to_ocvar node.nn_input,
-        List.map tvar_to_ocvar node.nn_output,
-        ctx.occ_vars,
-        join_stmt ctx.occ_instrs );
+    ocd_input = tpatt_of_cpatt input;
+    ocd_output = tnepatt_of_cnepatt output;
+    ocd_vars = ctx.occ_vars;
+    ocd_vars_type = VMap.map fst ctx.occ_vars_type;
+    ocd_abs_clocks = ctx.occ_abs_clocks;
+    ocd_stmts = join_stmt ctx.occ_stmts;
   }
+
+let translate_boxed_node (Box_n_node node) = Box_oc_definition (translate_node node)
