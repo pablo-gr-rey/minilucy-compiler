@@ -4,7 +4,6 @@ open Asttypes
 open Typed_ast
 open Clocked_ast
 open Norm_ast
-open Typed_ast_printer
 open Clocking
 open Format
 

@@ -1,7 +1,5 @@
 open Format
-open Asttypes
 open Norm_ast
-open Typed_ast
 open Typed_ast_printer
 open Clocked_ast
 open Clocked_ast_printer

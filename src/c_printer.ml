@@ -151,10 +151,11 @@ and print_cstmt ctx def fmt stmt =
       (* return struct should have no instances, only fields *)
   | OCS_case ((x, _), ocsT, ocsF) ->
       let print_else fmt () =
-        if ocsF <> [] then fprintf fmt "@;else {@;@[<v 2>  %a@]@;}" (print_cstmts ctx true def) ocsF
+        if ocsF <> [] then
+          fprintf fmt "@;else {@;@[<v 4>    %a@]@;}" (print_cstmts ctx false def) ocsF
       in
-      fprintf fmt "@[<v>if (%a) {@;@[<v 2>  %a@]@;}%a@]" (print_var def) x
-        (print_cstmts ctx true def) ocsT print_else ()
+      fprintf fmt "@[<v>if (%a) {@;@[<v 4>    %a@]@;}%a@]" (print_var def) x
+        (print_cstmts ctx false def) ocsT print_else ()
 
 and print_cstmts ctx indent def fmt cstmts =
   if indent then fprintf fmt "@[<v 4>    " else fprintf fmt "@[<v>";
@@ -507,7 +508,7 @@ let build_main_file basename defs_list main_node_opt cmp_hept =
 
     let print_conclusion fmt () =
       if cmp_hept then
-        fprintf fmt "@;printf(\"Ran for %d steps, got the same output!\\n\");" n_steps
+        fprintf fmt "@;@;printf(\"Ran for %d steps, got the same output!\\n\");" n_steps
     in
 
     fprintf fmt

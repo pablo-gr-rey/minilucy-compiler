@@ -1,6 +1,5 @@
 open Asttypes
 open Typed_ast
-open Expanded_ast
 
 (* this is exactly the same as expanded AST, except expressions are clocked and functions contain their clock signature *)
 (* I did not try to go fully with GADT: function calls are not verified structurally, i.e. it is possible to build incorrect calls, but otherwise it was frankly a mess *)

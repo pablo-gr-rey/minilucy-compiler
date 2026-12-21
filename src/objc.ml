@@ -1,6 +1,5 @@
 open Asttypes
 open Typed_ast
-open Norm
 open Clocked_ast
 open Objc_ast
 open Norm_ast
