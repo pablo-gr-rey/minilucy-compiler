@@ -17,7 +17,7 @@ tel;
 
 node mod_count(m: int) returns (out: int);
 let
-    out = 0 -> ((1 + pre out) mod m);
+    out = 0 -> ((1 + pre out) % m);
 tel;
 
 node test3() returns (a, b: int);
@@ -35,7 +35,7 @@ node add_mem(a, b: int) returns (c: int);
 var o: int;
 let
     c = a + b + o;
-    o = 0 fby (1 + pre o);
+    o = 0 fby ((1 + 4) -> pre o);
 tel;
 
 node test1() returns (a: int);
@@ -65,7 +65,7 @@ let
     o = (0 fby o) + i;
 tel
 
-node condact_(c:bool; i:int) returns (o:int);
+node condact2(c:bool; i:int) returns (o:int);
 let
     o = merge c (true -> count(i when c)) (false -> (0 fby o) when not c);
 tel

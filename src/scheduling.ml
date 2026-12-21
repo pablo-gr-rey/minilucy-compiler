@@ -17,7 +17,6 @@ let report fmt = function ScheduleError s -> Format.fprintf fmt "%s" s
 
 module S = Set.Make (Ident)
 module ISet = Set.Make (Int)
-module VMap = Map.Make (Ident)
 
 module Graph_o = Set.Make (struct
   type t = Ident.t * S.t * t_equation

@@ -11,7 +11,7 @@ open Format
 type error =
   | UnknownVar of Ident.t
   | UnexpectedNNodeType of Ident.t
-  | InvalidClockArgType of Ident.t
+  | InvalidClockArgType of Ident.t * Ident.t
   | InvalidClockArgIndex of int
   | Other of string
 
@@ -26,18 +26,13 @@ let report fmt = function
   | UnexpectedNNodeType id ->
       fprintf fmt "internal error in norm: c_node -> n_node map has incoherent types for node %a"
         Ident.print_full id
-  | InvalidClockArgType id ->
-      fprintf fmt "internal error in norm: clock signature refers to non-boolean variable %a"
-        Ident.print_full id
+  | InvalidClockArgType (var, id) ->
+      fprintf fmt
+        "internal error in norm: clock signature of var %a refers to non-boolean variable %a"
+        Ident.print_full var Ident.print_full id
   | InvalidClockArgIndex id ->
       fprintf fmt "internal error in norm: clock signature refers to index %d out of range" id
   | Other s -> fprintf fmt "%s" s
-
-module VMap = Map.Make (struct
-  type t = Ident.t
-
-  let compare (v1 : Ident.t) (v2 : Ident.t) = compare v1.id v2.id
-end)
 
 (* why doesn't ocaml have these super useful functions in its stdlib?? *)
 (* what do you mean, this isn't very idiomatic? *)
@@ -69,6 +64,32 @@ let rec iter4 f l1 l2 l3 l4 =
       f e1 e2 e3 e4;
       iter4 f l1' l2' l3' l4'
   | _ -> failwith "invalid iter4 call: lists have different lengths"
+
+(* I gave up on GADTs here and boxed the results, but this is only to be used for local variables which are anyway existential *)
+let rec concat_c_ne_patt : type a b. a c_ne_patt -> b c_ne_patt -> boxed_c_ne_patt =
+ fun nep1 nep2 ->
+  let mk desc ty =
+    Box_c_ne_patt { cnepatt_desc = desc; cnepatt_type = ty; cnepatt_loc = nep1.cnepatt_loc }
+  in
+  match nep1.cnepatt_desc with
+  | CPNE_var (x, ck) -> mk (CPNE_cons (x, ck, nep2)) (NTY_pair (snd x, nep2.cnepatt_type))
+  | CPNE_cons (x, ck, rest) ->
+      let (Box_c_ne_patt nep') = concat_c_ne_patt rest nep2 in
+      mk (CPNE_cons (x, ck, nep')) (NTY_pair (snd x, nep'.cnepatt_type))
+
+let concat_c_patt : type a b. a c_patt -> b c_patt -> boxed_c_patt =
+ fun cp1 cp2 ->
+  match (cp1.cpatt_desc, cp2.cpatt_desc) with
+  | CP_unit, _ -> Box_c_patt cp2
+  | _, CP_unit -> Box_c_patt cp1
+  | CP_patt nep1, CP_patt nep2 ->
+      let (Box_c_ne_patt nep) = concat_c_ne_patt nep1 nep2 in
+      Box_c_patt
+        {
+          cpatt_desc = CP_patt nep;
+          cpatt_type = TY_nty nep.cnepatt_type;
+          cpatt_loc = cp1.cpatt_loc;
+        }
 
 let make_nil : type a. a bty -> a const = function
   | BTY_bool -> TC_nil_bool
@@ -507,10 +528,10 @@ and norm_node : type a b.
   let loc = cnode.cn_loc in
 
   (* we will need to go back and forth from clock argument (i.e. referring to variables by their index) and actual clocks (referring to actual variables) *)
-  let rec clock_arg_to_clock = function
+  let rec clock_arg_to_clock id = function
     | CKA_var ckv -> CK_var ckv
     | CKA_on (ack, b, io, ind) ->
-        let ck = clock_arg_to_clock ack in
+        let ck = clock_arg_to_clock id ack in
         let (Box_typed_var var) =
           match io with
           | Vinput -> nth_cpatt ind input loc
@@ -519,7 +540,7 @@ and norm_node : type a b.
         in
         begin match eq_bty (snd var) BTY_bool with
         | Some Refl -> CK_on (ck, b, var)
-        | None -> error loc (InvalidClockArgType (fst var))
+        | None -> error loc (InvalidClockArgType (id, fst var))
         end
   in
 
@@ -533,11 +554,11 @@ and norm_node : type a b.
    fun vars_map patt kind index ->
     match patt.cnepatt_desc with
     | CPNE_var ((id, bty), ck_a) ->
-        ( VMap.add id (Box_typed_var (id, bty), clock_arg_to_clock ck_a, kind, index) vars_map,
+        ( VMap.add id (Box_typed_var (id, bty), clock_arg_to_clock id ck_a, kind, index) vars_map,
           index + 1 )
     | CPNE_cons ((id, bty), ck_a, nep) ->
         let vars_map =
-          VMap.add id (Box_typed_var (id, bty), clock_arg_to_clock ck_a, kind, index) vars_map
+          VMap.add id (Box_typed_var (id, bty), clock_arg_to_clock id ck_a, kind, index) vars_map
         in
         add_var_nepatt vars_map nep kind (index + 1)
   in
@@ -566,9 +587,7 @@ and norm_node : type a b.
     | CK_var ck_var -> CKA_var ck_var
     | CK_on (ck, b, (id, _)) ->
         let _, _, kind, index =
-          match VMap.find_opt id vars_map with
-          | Some s -> s
-          | None -> error loc (InvalidClockArgType id)
+          match VMap.find_opt id vars_map with Some s -> s | None -> error loc (UnknownVar id)
         in
         let ck_a = clock_to_clock_arg ck in
         CKA_on (ck_a, b, kind, index)
@@ -587,7 +606,10 @@ and norm_node : type a b.
   in
 
   (* and we re-construct the signature with the new local variables, converting their clocks along the way *)
-  let (Box_c_patt n_temp) = List.fold_left add_var (Box_c_patt temp) vars_list in
+  (* we have to add the new variables at the end, otherwise they get shifted and the indices in the signature become corrupted *)
+  let unit_patt = { cpatt_desc = CP_unit; cpatt_type = TY_unit; cpatt_loc = loc } in
+  let (Box_c_patt n_temp) = List.fold_left add_var (Box_c_patt unit_patt) vars_list in
+  let (Box_c_patt n_temp) = concat_c_patt temp n_temp in
 
   ( node_map,
     {

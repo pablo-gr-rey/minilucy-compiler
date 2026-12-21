@@ -5,12 +5,6 @@ open Clocked_ast
 
 type var_type = Vinput | Voutput | Vlocal | Vstate | Vclock
 
-module VMap = Map.Make (struct
-  type t = Ident.t
-
-  let compare (v1 : Ident.t) (v2 : Ident.t) = compare v1.id v2.id
-end)
-
 module TVSet = Set.Make (struct
   type t = boxed_typed_var
 
@@ -30,6 +24,8 @@ type _ oc_expr =
   | OCE_binop : ('a, 'b, 'c) binop * 'a oc_expr * 'b oc_expr -> 'c oc_expr
   | OCE_if : bool oc_expr * 'a oc_expr * 'a oc_expr -> 'a oc_expr
 
+and boxed_oc_expr = Box_oc_expr : 'a oc_expr -> boxed_oc_expr
+
 and oc_stmt =
   | OCS_assign :
       'a typed_var * 'a oc_expr
@@ -48,13 +44,20 @@ and 'a oc_expr_patt =
   | OCEXPP_unit : unit oc_expr_patt
   | OCEXPP_patt : 'a oc_ne_expr_patt -> 'a oc_expr_patt
 
+(* similar to c_ne_patt and c_patt, but with clocks instead of clock arguments (which are easier to use) *)
+and 'a oc_ne_c_patt =
+  | OCCNEP_var : 'a typed_var * clock -> 'a oc_ne_c_patt
+  | OCCNEP_cons : 'a typed_var * clock * 'b oc_ne_c_patt -> ('a * 'b) oc_ne_c_patt
+
+and 'a oc_c_patt = OCCP_unit : unit oc_c_patt | OCCP_patt : 'a oc_ne_c_patt -> 'a oc_c_patt
+
 and ('a, 'b) oc_definition = {
   ocd_name : Ident.t; (* f *)
   ocd_mem : TVSet.t; (* m *)
   ocd_insts : boxed_oc_node_inst list; (* j: list of (o: f) *)
   ocd_reset : oc_stmt list; (* reset() = S *)
-  ocd_input : 'a t_patt; (* input signature *)
-  ocd_output : 'b t_ne_patt; (* output signature *)
+  ocd_input : 'a oc_c_patt; (* input signature *)
+  ocd_output : 'b oc_ne_c_patt; (* output signature *)
   ocd_vars : TVSet.t; (* local variables *)
   ocd_vars_type : var_type VMap.t;
       (* for each temp variable, whether it is an input, output, state or temp var (redundant but useful) *)

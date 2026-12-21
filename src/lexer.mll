@@ -77,7 +77,9 @@ rule token = parse
       { STAR }
   | "/"
       { SLASH }
-	| "-."
+  | "%"
+      { PERCENT }
+  | "-."
       { MINUS_F }
   | "+."
       { PLUS_F }

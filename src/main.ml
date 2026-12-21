@@ -15,7 +15,7 @@ let simpl_only = ref false
 let sched_fby_only = ref false
 let objc_only = ref false
 let verbose = ref false
-let c_folder = ref ""
+let c_folder = ref "."
 let gen_c_main = ref false
 let compare_hept = ref false
 let compile = ref false
@@ -181,7 +181,6 @@ let () =
     end;
     if !objc_only then exit 0;
 
-    (*
     if Option.is_some !main_node && !all_nodes then begin
       eprintf "Cannot specify both a main node and -all-nodes\n";
       exit 1
@@ -191,7 +190,7 @@ let () =
         "Cannot generate a main.c file without a main node or -all-nodes (in case of hept-compare)\n";
       exit 1
     end;
-    if Option.is_none !main_node && not !compare_hept then begin
+    if Option.is_none !main_node && (not !compare_hept) && !gen_c_main then begin
       eprintf "Must specify a main node for simulation\n";
       exit 1
     end;
@@ -219,7 +218,7 @@ let () =
       printf "\n%!";
       Hept_utils.run_command (Filename.concat !c_folder "main") [];
       printf "\nALL TESTS OK\n" (* if not, an exception is thrown *)
-    end; *)
+    end;
 
     (* TODO :o *)
     exit 0
@@ -264,10 +263,10 @@ let () =
       Asttypes.report_loc l;
       eprintf "%a\n@." Objc.report e;
       exit 1
-  (* | C_utils.Error (l, e) ->
+  | C_utils.Error (l, e) ->
       Asttypes.report_loc l;
       eprintf "%a\n@." C_utils.report e;
-      exit 1 *)
+      exit 1
   | e ->
       eprintf "Anomaly: %s\n@." (Printexc.to_string e);
       exit 2

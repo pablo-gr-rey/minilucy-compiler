@@ -12,3 +12,9 @@ let set_file, report_loc =
     Printf.eprintf "File \"%s\", line %d, characters %d-%d:\n" !file l fc lc
   in
   (set_file, report_loc)
+
+module VMap = Map.Make (struct
+  type t = Ident.t
+
+  let compare (v1 : Ident.t) (v2 : Ident.t) = compare v1.id v2.id
+end)

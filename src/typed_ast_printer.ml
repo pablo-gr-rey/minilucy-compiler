@@ -16,6 +16,9 @@ let rec print_list_eol f fmt l =
   | [ x ] -> fprintf fmt "%a" f x
   | h :: t -> fprintf fmt "%a@;%a" f h (print_list_eol f) t
 
+let rec print_list_eol_last f fmt l =
+  match l with [] -> () | h :: t -> fprintf fmt "%a@;%a" f h (print_list_eol_last f) t
+
 let rec print_list_eol_sep f sep fmt l =
   match l with
   | [] -> ()

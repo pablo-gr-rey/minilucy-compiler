@@ -74,7 +74,6 @@ let report fmt = function
 
 let error loc e = raise (Error (loc, e))
 
-module VMap = Map.Make (Ident)
 module IMap = Map.Make (Int)
 
 (* environment for the clock variables *)

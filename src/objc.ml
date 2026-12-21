@@ -9,7 +9,7 @@ open Format
 type error =
   | UnknownVar of Ident.t
   | InvalidClockIndex of int
-  | InvalidClockArgType of Ident.t
+  | InvalidClockArgType of (Ident.t * Ident.t)
   | NonStateFby of Ident.t
   | ObjcError of string
 
@@ -22,9 +22,10 @@ let report fmt = function
   | UnknownVar id -> fprintf fmt "internal error in objc: unknown variable %a" Ident.print id
   | InvalidClockIndex i ->
       fprintf fmt "internal error in objc: clock index %d out of range of abstract clocks" i
-  | InvalidClockArgType id ->
-      fprintf fmt "internal error in norm: clock signature refers to non-boolean variable %a"
-        Ident.print_full id
+  | InvalidClockArgType (var, id) ->
+      fprintf fmt
+        "internal error in objc: clock signature of var %a refers to non-boolean variable %a"
+        Ident.print_full var Ident.print_full id
   | NonStateFby id ->
       fprintf fmt
         "internal error in objc: variable %a is on the left side of an FBY equation, but is not a \
@@ -124,21 +125,18 @@ let rec list_of_nepatt : type a. a c_ne_patt -> boxed_typed_var list =
 let list_of_patt : type a. a c_patt -> boxed_typed_var list =
  fun ne -> match ne.cpatt_desc with CP_unit -> [] | CP_patt nep -> list_of_nepatt nep
 
-let rec tnepatt_of_cnepatt : type a. a c_ne_patt -> a t_ne_patt =
- fun nep ->
-  let mk desc =
-    { tnepatt_desc = desc; tnepatt_type = nep.cnepatt_type; tnepatt_loc = nep.cnepatt_loc }
-  in
+let rec ocnepatt_of_cnepatt : type a.
+    (Ident.t -> clock_arg -> clock) -> a c_ne_patt -> a oc_ne_c_patt =
+ fun f nep ->
   match nep.cnepatt_desc with
-  | CPNE_var (x, _) -> mk (TPNE_var x)
-  | CPNE_cons (x, _, nep') -> mk (TPNE_cons (x, tnepatt_of_cnepatt nep'))
+  | CPNE_var (x, ck_a) -> OCCNEP_var (x, f (fst x) ck_a)
+  | CPNE_cons (x, ck_a, nep') -> OCCNEP_cons (x, f (fst x) ck_a, ocnepatt_of_cnepatt f nep')
 
-let tpatt_of_cpatt : type a. a c_patt -> a t_patt =
- fun patt ->
-  let mk desc = { tpatt_desc = desc; tpatt_type = patt.cpatt_type; tpatt_loc = patt.cpatt_loc } in
+let ocpatt_of_cpatt : type a. (Ident.t -> clock_arg -> clock) -> a c_patt -> a oc_c_patt =
+ fun f patt ->
   match patt.cpatt_desc with
-  | CP_unit -> mk TP_unit
-  | CP_patt nep -> mk (TP_patt (tnepatt_of_cnepatt nep))
+  | CP_unit -> OCCP_unit
+  | CP_patt nep -> OCCP_patt (ocnepatt_of_cnepatt f nep)
 
 let translate_node node =
   let (CF_desc (input, output, vars, n_abs_clocks)) = node.nn_desc in
@@ -146,10 +144,10 @@ let translate_node node =
 
   (* first, we build the map from ident to var_type and instantiated clock *)
   (* we will need to go back and forth from clock argument (i.e. referring to variables by their index) and actual clocks (referring to actual variables) *)
-  let rec clock_arg_to_clock = function
+  let rec clock_arg_to_clock id = function
     | CKA_var ckv -> CK_var ckv
     | CKA_on (ack, b, io, ind) ->
-        let ck = clock_arg_to_clock ack in
+        let ck = clock_arg_to_clock id ack in
         let (Box_typed_var var) =
           match io with
           | Vinput -> Clocking.nth_cpatt ind input loc
@@ -158,18 +156,17 @@ let translate_node node =
         in
         begin match eq_bty (snd var) BTY_bool with
         | Some Refl -> CK_on (ck, b, var)
-        | None -> error loc (InvalidClockArgType (fst var))
+        | None -> error loc (InvalidClockArgType (id, fst var))
         end
   in
 
-  (* PABLI ICI *)
   let rec add_var_nepatt : type a.
       (var_type * clock) VMap.t -> a c_ne_patt -> var_type -> (var_type * clock) VMap.t =
    fun vars_map patt kind ->
     match patt.cnepatt_desc with
-    | CPNE_var ((id, _), ck_a) -> VMap.add id (kind, clock_arg_to_clock ck_a) vars_map
+    | CPNE_var ((id, _), ck_a) -> VMap.add id (kind, clock_arg_to_clock id ck_a) vars_map
     | CPNE_cons ((id, _), ck_a, nep) ->
-        let vars_map = VMap.add id (kind, clock_arg_to_clock ck_a) vars_map in
+        let vars_map = VMap.add id (kind, clock_arg_to_clock id ck_a) vars_map in
         add_var_nepatt vars_map nep kind
   in
   let add_var_patt : type a.
@@ -213,8 +210,8 @@ let translate_node node =
     ocd_mem = ctx.occ_mem;
     ocd_insts = ctx.occ_insts;
     ocd_reset = ctx.occ_init;
-    ocd_input = tpatt_of_cpatt input;
-    ocd_output = tnepatt_of_cnepatt output;
+    ocd_input = ocpatt_of_cpatt clock_arg_to_clock input;
+    ocd_output = ocnepatt_of_cnepatt clock_arg_to_clock output;
     ocd_vars = ctx.occ_vars;
     ocd_vars_type = VMap.map fst ctx.occ_vars_type;
     ocd_abs_clocks = ctx.occ_abs_clocks;

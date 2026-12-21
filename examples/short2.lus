@@ -1,16 +1,33 @@
-node count() returns (a: int);
-let
-   a = 0 -> 1 + pre a;
-   -- a = 0 -> 1;
-tel;
+-- node count() returns (a: int);
+-- let
+--    a = 0 -> 1 + pre a;
+--    -- a = 0 -> 1;
+-- tel;
 
-node copy(a, b: int) returns (x, y: int);
-let
-   x = a;
-   y = b;
-tel;
+-- node copy(a, b: int) returns (x, y: int);
+-- let
+--    x = a;
+--    y = b;
+-- tel;
 
-node test_clock(a: int; c: bool) returns (x, y: int);
+-- node test_clock(a: int; c: bool) returns (x, y: int);
+-- let
+--    (x, y) = copy(a when not c, a when c);
+-- tel;
+-- node bli() returns (b: bool);
+-- let
+--    b = (1, 2) = (3, 4);
+-- tel;
+
+
+-- node add_mem(a, b: int) returns (c: int);
+-- var o: int;
+-- let
+--     c = a + b + o;
+--     o = 0 fby (1 + 4 -> pre o);
+-- tel;
+
+node test() returns (o: int);
 let
-   (x, y) = copy(a when not c, a when c);
+   o = (1 + 2 -> 3);
 tel;

@@ -79,6 +79,20 @@ and print_abs_clocks fmt arr =
       fprintf fmt "%a%s" Ident.print_full id (if ind < Array.length arr - 1 then ", " else ""))
     arr
 
+and print_oc_ne_c_patt : type a. (_, _) oc_definition -> formatter -> a oc_ne_c_patt -> unit =
+ fun def fmt -> function
+  | OCCNEP_var ((id, bty), ck) ->
+      fprintf fmt "%a %a {%a}" print_bty bty Ident.print_full id
+        (print_c_clock def.ocd_abs_clocks)
+        ck
+  | OCCNEP_cons ((id, bty), ck, nep) ->
+      fprintf fmt "%a %a {%a}; %a" print_bty bty Ident.print_full id
+        (print_c_clock def.ocd_abs_clocks)
+        ck (print_oc_ne_c_patt def) nep
+
+and print_oc_c_patt : type a. (_, _) oc_definition -> formatter -> a oc_c_patt -> unit =
+ fun def fmt -> function OCCP_unit -> () | OCCP_patt p -> print_oc_ne_c_patt def fmt p
+
 let print_def fmt ocd =
   let vars_type = ocd.ocd_vars_type in
   fprintf fmt
@@ -97,8 +111,8 @@ let print_def fmt ocd =
     (List.of_seq (TVSet.to_seq ocd.ocd_mem))
     (print_list print_inst_item "; ") ocd.ocd_insts
     (print_slist vars_type ocd.ocd_abs_clocks)
-    ocd.ocd_reset (print_patt true false) ocd.ocd_input print_abs_clocks ocd.ocd_abs_clocks
-    (print_ne_patt true) ocd.ocd_output
+    ocd.ocd_reset (print_oc_c_patt ocd) ocd.ocd_input print_abs_clocks ocd.ocd_abs_clocks
+    (print_oc_ne_c_patt ocd) ocd.ocd_output
     (print_list (print_v_sign vars_type) "; ")
     (List.of_seq (TVSet.to_seq ocd.ocd_vars))
     (print_slist vars_type ocd.ocd_abs_clocks)

@@ -10,6 +10,7 @@ open Asttypes
 open Clocked_ast
 open Typed_ast
 open Norm_ast
+open Norm
 open Format
 
 type error = UnknownVar of Ident.t | DependencyError of n_eq | ScheduleFbyError of string
@@ -27,12 +28,6 @@ let report fmt = function
         Norm_ast_printer.print_neq eq
 
 type node_status = Unseen | Current | Seen
-
-module VMap = Map.Make (struct
-  type t = Ident.t
-
-  let compare (v1 : Ident.t) (v2 : Ident.t) = compare v1.id v2.id
-end)
 
 module ISet = Set.Make (Int)
 
@@ -164,12 +159,14 @@ let build_reads equs =
   Array.iteri handle_eq equs;
   !reads
 
-let schedule_equs loc (vars_map, vars_patt) equs_l =
+let schedule_equs loc vars_map equs_l =
   (* this is mostly like scheduling.ml, except the dependencies are a bit different *)
 
   (* step 0: duplicate fby introducing temp variables *)
   (* since we will do a quite heavy use of equations as graph structure, it is more convenient to store them as integers and use an int-indexed graph *)
-  let (_, vars_patt), equs_l = duplicate_fby (vars_map, vars_patt) equs_l in
+  (* we need to introduce the new variables at the end of the pattern, otherwise the references to local variables by their index in the signature might not work *)
+  let unit_patt = { cpatt_desc = CP_unit; cpatt_type = TY_unit; cpatt_loc = loc } in
+  let (_, vars_patt), equs_l = duplicate_fby (vars_map, Box_c_patt unit_patt) equs_l in
   let equs = Array.of_list equs_l in
   let n_equs = Array.length equs in
 
@@ -233,7 +230,8 @@ let schedule node =
   let vars_map = add_var_nepatt vars_map output in
   let vars_map = add_var_patt vars_map temp in
 
-  let Box_c_patt temp, equs = schedule_equs node.nn_loc (vars_map, Box_c_patt temp) node.nn_equs in
+  let Box_c_patt new_temp, equs = schedule_equs node.nn_loc vars_map node.nn_equs in
+  let (Box_c_patt temp) = concat_c_patt temp new_temp in
   { node with nn_equs = equs; nn_desc = CF_desc (input, output, temp, n_abs_clock) }
 
 let schedule_boxed (Box_n_node node) = Box_n_node (schedule node)

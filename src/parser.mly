@@ -39,6 +39,7 @@
 %token NODE
 %token NOT
 %token OR
+%token PERCENT
 %token PLUS
 %token PLUS_F
 %token PRE
@@ -58,15 +59,17 @@
 
 %nonassoc THEN
 %nonassoc ELSE
-%right ARROW
-%left IMPL
+%nonassoc ARROW
+%right IMPL
 %left OR
 %left AND
 %left COMP EQUAL NEQ                          /* < <= > >= <> = <> */
+%nonassoc NOT
 %left PLUS PLUS_F MINUS MINUS_F				  /* + +. - -.  */
 %left STAR STAR_F SLASH SLASH_F DIV MOD       /* * *. / /.  mod */
+%nonassoc WHEN WHENOT
 %nonassoc uminus uminus_f                     /* - */
-%nonassoc NOT PRE                             /* not pre */
+%nonassoc PRE                             /* not pre */
 %left DOT
 
 /* Point d'entr�e */
@@ -200,6 +203,8 @@ expr:
     { mk_expr (PE_op (Op_div, [$1; $3])) }
 | expr MOD expr
     { mk_expr (PE_op (Op_mod, [$1; $3])) }
+| expr PERCENT expr
+    { mk_expr (PE_op (Op_mod, [$1; $3])) }
 | expr PLUS_F expr
     { mk_expr (PE_op (Op_add_f, [$1; $3])) }
 | expr MINUS_F expr
@@ -230,9 +235,9 @@ expr:
   { mk_expr (PE_when ($1, false, $3)) }
 | MERGE IDENT LPAREN CONST_BOOL merge_arrow expr RPAREN LPAREN CONST_BOOL merge_arrow expr RPAREN
 	{ mk_expr (PE_merge ($2, $4, $6, $9, $11))}
-| MINUS expr /* %prec uminus */
+| MINUS expr %prec uminus
     { mk_expr (PE_op (Op_neg, [$2])) }
-| MINUS_F expr /* %prec uminus_f */
+| MINUS_F expr %prec uminus_f
 	{ mk_expr (PE_op (Op_neg_f, [$2])) }
 | NOT expr
     { mk_expr (PE_op (Op_not, [$2])) }

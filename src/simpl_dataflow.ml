@@ -19,12 +19,6 @@ type var_type = { v_var : typed_var; v_kind : var_kind }
 
 (* let v_compare ((vi1, _, _) : typed_var) ((vi2, _, _) : typed_var) = compare vi1.id vi2.id *)
 
-module VMap = Map.Make (struct
-  type t = Ident.t
-
-  let compare = compare
-end)
-
 module EMap = Map.Make (struct
   type t = n_eq
 

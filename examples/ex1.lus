@@ -22,7 +22,7 @@ tel
 node test0(a, b: int) returns (c, d: int);
 let
 --    (c, d) = if true then test2 (pre a, pre b) else test2 (a, b);
-    (c, d) = test2 (pre a, pre b);
+    (c, d) = test2 (1 -> pre a, 2 -> pre b);
 tel;
 
 node testA(a, b: int) returns (c, d: int);
@@ -32,7 +32,7 @@ tel;
 
 node alt() returns (a: bool);
 let
-    a = false fby not (pre a);
+    a = false -> not (pre a);
 tel
 
 node bad() returns (a: bool);
