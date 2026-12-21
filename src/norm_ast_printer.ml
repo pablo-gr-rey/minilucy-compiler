@@ -51,7 +51,7 @@ let rec print_nexpr : type a. formatter -> a n_expr -> unit =
  fun fmt ne ->
   match ne.nexpr_desc with
   | NE_const c -> print_const fmt c
-  | NE_ident (var, _) -> Ident.print fmt var
+  | NE_ident (var, _) -> Ident.print_full fmt var
   | NE_unop (u, ne) -> fprintf fmt "@[%a (@[%a@])@]" print_unop u print_nexpr ne
   | NE_binop (b, ne1, ne2) ->
       fprintf fmt "@[(@[%a@]) %a (@[%a@])@]" print_nexpr ne1 print_binop b print_nexpr ne2
@@ -59,14 +59,14 @@ let rec print_nexpr : type a. formatter -> a n_expr -> unit =
       fprintf fmt "@[if (@[%a@]) then (@[%a@]) else (@[%a@])@]" print_nexpr cond print_nexpr e1
         print_nexpr e2
   | NE_when (ne, b, (var, _)) ->
-      fprintf fmt "@[(@[%a@]) @[%a@] @[%a@]@]" print_nexpr ne print_when_bool b Ident.print var
+      fprintf fmt "@[(@[%a@]) @[%a@] @[%a@]@]" print_nexpr ne print_when_bool b Ident.print_full var
 
 let rec print_ncexpr : type a. formatter -> a n_cexpr -> unit =
  fun fmt nce ->
   match nce.ncexpr_desc with
   | NCE_expr ne -> print_nexpr fmt ne
   | NCE_merge ((var, _), nce1, nce2) ->
-      fprintf fmt "@[merge %a (@[true -> @[%a@]@]) (@[false -> @[%a@]@]@])" Ident.print var
+      fprintf fmt "@[merge %a (@[true -> @[%a@]@]) (@[false -> @[%a@]@]@])" Ident.print_full var
         print_ncexpr nce1 print_ncexpr nce2
 
 (* is this even serious anymore *)
@@ -80,12 +80,12 @@ let print_nexpp : type a. formatter -> a n_expr_patt -> unit =
  fun fmt nep -> match nep with NEXPP_unit -> () | NEXPP_patt nenep -> print_nneexpp fmt nenep
 
 let print_neq fmt = function
-  | NEQ_ce ((var, _), nce) -> fprintf fmt "@[%a = @[%a@]@]" Ident.print var print_ncexpr nce
+  | NEQ_ce ((var, _), nce) -> fprintf fmt "@[%a = @[%a@]@]" Ident.print_full var print_ncexpr nce
   | NEQ_fby ((var, _), cst, ne) ->
-      fprintf fmt "@[%a = @[%a@] fby @[%a@]@]" Ident.print var print_const cst print_nexpr ne
+      fprintf fmt "@[%a = @[%a@] fby @[%a@]@]" Ident.print_full var print_const cst print_nexpr ne
   | NEQ_app (patt, f, nep, cks) ->
       fprintf fmt "@[(%a) = @[%a (@[%a@])@] {instancied with %a}@]" (print_ne_patt false) patt
-        Ident.print f.nn_name print_nexpp nep print_insts (cks, 0)
+        Ident.print_full f.nn_name print_nexpp nep print_insts (cks, 0)
 
 let print_nnode fmt node =
   let (CF_desc (input, output, vars, num_abs_var)) = node.nn_desc in

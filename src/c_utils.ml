@@ -55,10 +55,8 @@ let build_def_info (defs_map, defs_list) (Box_oc_definition def) =
   in
 
   let has_mem = def.ocd_mem <> TVSet.empty || List.exists has_inst_mem def.ocd_insts in
-  let mem_name =
-    if has_mem then Some (Ident.make (def.ocd_name.name ^ "_mem") Ident.Struct) else None
-  in
-  let ret_name = Ident.make (def.ocd_name.name ^ "_ret") Ident.Struct in
+  let mem_name = if has_mem then Some (Ident.make_struct (def.ocd_name.name ^ "_mem")) else None in
+  let ret_name = Ident.make_struct (def.ocd_name.name ^ "_ret") in
 
   (* since we expect node to refer to previous nodes only (which also ensures there is no mutually recursive calls without having to compute a topological order), we can assume each instances refers to a previous node, which has already been added to defs_map *)
   (* we remove instances of memoryless nodes *)
@@ -72,9 +70,8 @@ let build_def_info (defs_map, defs_list) (Box_oc_definition def) =
 
   let n_def =
     {
-      node_step = Ident.make (def.ocd_name.name ^ "_step") Ident.Function;
-      node_reset =
-        (if has_mem then Some (Ident.make (def.ocd_name.name ^ "_reset") Ident.Function) else None);
+      node_step = Ident.make_fun (def.ocd_name.name ^ "_step");
+      node_reset = (if has_mem then Some (Ident.make_fun (def.ocd_name.name ^ "_reset")) else None);
       node_ret =
         {
           struct_name = ret_name;
@@ -91,7 +88,7 @@ let build_def_info (defs_map, defs_list) (Box_oc_definition def) =
              }
          else None);
       node_origin = Box_oc_definition def;
-      ret_name = Ident.make (def.ocd_name.name ^ "_result") Ident.Object;
+      ret_name = Ident.make_obj (def.ocd_name.name ^ "_result") def.ocd_name;
       var_map = def.ocd_vars_type;
       (* we also need ret_name and var_type *)
     }

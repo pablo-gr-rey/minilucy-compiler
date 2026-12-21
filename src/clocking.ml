@@ -257,9 +257,10 @@ let build_prim_desc : type a b. (a, b) typed_prim -> a nety -> b nety -> locatio
   in
 
   (* we need to name the variables in the signature, since this is the same type as nodes *)
-  let vbool = (Ident.make "DUMMY_bool" Ident.Stream, BTY_bool) in
-  let vint = (Ident.make "DUMMY_int" Ident.Stream, BTY_int) in
-  let vreal = (Ident.make "DUMMY_real" Ident.Stream, BTY_real) in
+  let dummy_node = Ident.make_node ("__internal_dummy_node_" ^ Typed_ast_printer.prim_name prim) in
+  let vbool = (Ident.make_stream "DUMMY_bool" dummy_node, BTY_bool) in
+  let vint = (Ident.make_stream "DUMMY_int" dummy_node, BTY_int) in
+  let vreal = (Ident.make_stream "DUMMY_real" dummy_node, BTY_real) in
   let getv : type a. a bty -> a typed_var = function
     | BTY_bool -> vbool
     | BTY_int -> vint

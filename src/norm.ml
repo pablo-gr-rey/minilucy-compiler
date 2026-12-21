@@ -21,7 +21,7 @@ let error loc err = raise (Error (loc, err))
 let error_other loc fmt = Format.kasprintf (fun s -> raise (Error (loc, Other s))) fmt
 
 let report fmt = function
-  | UnknownVar id -> fprintf fmt "internal error in norm: unknown variable %a" Ident.print id
+  | UnknownVar id -> fprintf fmt "internal error in norm: unknown variable %a" Ident.print_full id
   | UnexpectedNNodeType id ->
       fprintf fmt "internal error in norm: c_node -> n_node map has incoherent types for node %a"
         Ident.print_full id
@@ -120,6 +120,7 @@ let rec single_texpr_to_nexpr : type a.
     * (boxed_typed_var * clock) list
     * int
     * n_eq list ->
+    Ident.t ->
     a bty ->
     a c_expr ->
     (boxed_n_node VMap.t
@@ -128,7 +129,7 @@ let rec single_texpr_to_nexpr : type a.
     * int
     * n_eq list)
     * a n_expr =
- fun env bty expr ->
+ fun env node_name bty expr ->
   let loc = expr.cexpr_loc in
   let find_var ?n_env id =
     (* if n_env = None then printf "find_var used with None\n" else printf "find_var used with env\n"; *)
@@ -203,7 +204,7 @@ let rec single_texpr_to_nexpr : type a.
   in
   (* create a new var and add it to the environment *)
   let add_var ?n_env bty ck =
-    let n_id = Ident.make_temp Ident.Stream in
+    let n_id = Ident.make_stream "tmp" node_name in
     let ty_v = Box_typed_var (n_id, bty) in
     let node_map, vars_map, vars_list, nvars, eq_list = Option.value n_env ~default:env in
     ( ( node_map,
@@ -369,6 +370,7 @@ and single_texpr_to_ncexpr : type a.
     * (boxed_typed_var * clock) list
     * int
     * n_eq list ->
+    Ident.t ->
     a bty ->
     a c_expr ->
     (boxed_n_node VMap.t
@@ -377,7 +379,7 @@ and single_texpr_to_ncexpr : type a.
     * int
     * n_eq list)
     * a n_cexpr =
- fun env bty expr ->
+ fun env node_name bty expr ->
   (* we catch here the case of the merge, because it creates a useless new equation if we just use single_texpr_to_nexpr *)
   (* for all other cases, we just return NCE_expr (single_texpr_to_nexpr) *)
   let loc = expr.cexpr_loc in
@@ -430,13 +432,13 @@ and single_texpr_to_ncexpr : type a.
           ncexpr_loc = loc;
         } )
   | _ ->
-      let env, nexpr = single_texpr_to_nexpr env bty expr in
+      let env, nexpr = single_texpr_to_nexpr env node_name bty expr in
       ( env,
         { ncexpr_desc = NCE_expr nexpr; ncexpr_ty = bty; ncexpr_clock = full_ck; ncexpr_loc = loc }
       )
 
 (* return the new env with the equation added *)
-and ceq_to_neq env (CQ_eq (vars, expr)) =
+and ceq_to_neq env node_name (CQ_eq (vars, expr)) =
   (* we know that pairs cannot appear anywhere in the tree, which would be very annoying *)
   (* in fact, an equation is either (x, y, ...) = pair(expr1, expr2), so we normalize x = expr1 and y, ... = expr2, ... ; patt = f(args), which we can normalize directly since the arguments are all identifiers; or x = expr which has a single type *)
   let _, vars_map, _, _, _ = env in
@@ -476,16 +478,16 @@ and ceq_to_neq env (CQ_eq (vars, expr)) =
   match (vars.tnepatt_desc, expr.cexpr_desc, expr.cexpr_ty) with
   | TPNE_cons (x, nep), CE_pair (expr1, rest), NTY_pair (bty, _) ->
       (* we add an equation x = expr1 and recursively normalize nep = rest *)
-      let env, ncexpr1 = single_texpr_to_ncexpr env bty expr1 in
+      let env, ncexpr1 = single_texpr_to_ncexpr env node_name bty expr1 in
       let env = add_eq (NEQ_ce (x, ncexpr1)) env in
-      ceq_to_neq env (CQ_eq (nep, rest))
+      ceq_to_neq env node_name (CQ_eq (nep, rest))
   | _, CE_app (CTYF_node cnode, args, cks), _ ->
       let node_map, vars_map, vars_list, nvars, eq_list = env in
       let node_map, nnode = get_nnode node_map cnode in
       let env = (node_map, vars_map, vars_list, nvars, eq_list) in
       add_eq (NEQ_app (vars, nnode, mk_ids_nexprpatt args, cks)) env
   | TPNE_var x, _, NTY_bty bty ->
-      let env, ncexpr = single_texpr_to_ncexpr env bty expr in
+      let env, ncexpr = single_texpr_to_ncexpr env node_name bty expr in
       add_eq (NEQ_ce (x, ncexpr)) env
   (* all other cases are impossible, but we need to help the type checker a bit *)
   (* e.g. we need to make it understand that primitives always return a single type *)
@@ -578,7 +580,10 @@ and norm_node : type a b.
 
   (* then, we type all equations *)
   let node_map, vars_map, vars_list, _, eq_list =
-    List.fold_left ceq_to_neq (node_map, vars_map, [], nvars, []) cnode.cn_equs
+    List.fold_left
+      (fun env eq -> ceq_to_neq env cnode.cn_name eq)
+      (node_map, vars_map, [], nvars, [])
+      cnode.cn_equs
   in
 
   (* we reconstruct the new local signature *)

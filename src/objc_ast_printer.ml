@@ -12,7 +12,7 @@ let print_var vars_type fmt (id, _) =
   | Vstate -> fprintf fmt "@[state(%a)@]" Ident.print_full id
 
 let print_inst_item fmt (Box_oc_node_inst (id, node)) =
-  fprintf fmt "@[<h>%a: %a@]" Ident.print id Ident.print_full node.nn_name
+  fprintf fmt "@[<h>%a: %a@]" Ident.print_full id Ident.print_full node.nn_name
 
 let rec print_ocexpr : type a. var_type VMap.t -> formatter -> a oc_expr -> unit =
  fun vars_type fmt oce ->
@@ -106,7 +106,7 @@ let print_def fmt ocd =
      var (@[<h>%a@]) in {@;\
      @[<v 2>  %a@]@;\
      }@]"
-    Ident.print ocd.ocd_name
+    Ident.print_full ocd.ocd_name
     (print_list (print_v_sign vars_type) "; ")
     (List.of_seq (TVSet.to_seq ocd.ocd_mem))
     (print_list print_inst_item "; ") ocd.ocd_insts

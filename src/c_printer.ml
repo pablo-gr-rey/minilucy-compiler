@@ -195,24 +195,15 @@ let print_node_step_signature fmt def =
     ( list_of_ocpatt step_args,
       Array.to_list node_origin.ocd_abs_clocks,
       if Option.is_some def.node_mem then [ () ] else [] )
-(* let print_arg fmt (x, ty) = Format.fprintf fmt "%s %a" (get_ctype ty) Ident.print_full x in
-  let print_args fmt () =
-    print_list print_arg ", " fmt step_args;
-    if Option.is_some def.node_mem then
-      let opt_comma = if step_args <> [] then ", " else "" in
-      Format.fprintf fmt "%s%a* self" opt_comma Ident.print_full
-        (Option.get def.node_mem).struct_name
-  in
-  Format.fprintf fmt "%a %a(%a)" Ident.print_full def.node_ret.struct_name Ident.print_full
-    def.node_step print_args () *)
 
 let print_node defs_map fmt def =
   let (Box_oc_definition node_origin) = def.node_origin in
   (* build context: we must map each instance (<=> each function call) to the couple of the corresponding node_info and the return variable *)
   let handle_inst (ctx, add_locals) (Box_oc_node_inst (obj, f)) =
-    let ret_var = Ident.make (f.nn_name.name ^ "_result") Ident.Object in
+    let ret_var = Ident.make_obj (f.nn_name.name ^ "_result") f.nn_name in
     if not (VMap.mem f.nn_name defs_map) then
-      error dummy_loc "unknown node %a for instance %a" Ident.print f.nn_name Ident.print obj;
+      error dummy_loc "unknown node %a for instance %a" Ident.print_full f.nn_name Ident.print_full
+        obj;
     let n_def = VMap.find f.nn_name defs_map in
     (VMap.add obj (n_def, ret_var) ctx, (ret_var, n_def.node_ret) :: add_locals)
   in

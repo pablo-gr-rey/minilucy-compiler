@@ -75,4 +75,5 @@ and oc_context = {
   occ_stmts : oc_stmt list;
   occ_vars_type : (var_type * clock) VMap.t;
   occ_abs_clocks : bool typed_var array;
+  occ_node_name : Ident.t;
 }

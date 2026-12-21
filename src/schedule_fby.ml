@@ -21,7 +21,7 @@ let error loc err = raise (Error (loc, err))
 let error_ loc fmt = kasprintf (fun s -> raise (Error (loc, ScheduleFbyError s))) fmt
 
 let report fmt = function
-  | UnknownVar id -> fprintf fmt "internal error in norm: unknown variable %a" Ident.print id
+  | UnknownVar id -> fprintf fmt "internal error in norm: unknown variable %a" Ident.print_full id
   | ScheduleFbyError s -> fprintf fmt "%s" s
   | DependencyError eq ->
       fprintf fmt "failed to schedule! found a depencency cycle including equation %a"
@@ -47,20 +47,20 @@ let add_var (Box_c_patt patt) var ck_a =
 
 (* create a new variable with the same type and clock as the given one, and return it *)
 (* we directly keep clock_arg (i.e. signature clocks) in our environment, because we can just re-use the same one for our new temporary variable *)
-let copy_var (vars_map, vars_patt) var =
+let copy_var node_name (vars_map, vars_patt) var =
   let id, bty = var in
   let (Box_c_patt { cpatt_loc = loc; _ }) = vars_patt in
   let ck_a = find_var (vars_map, vars_patt) id loc in
-  let n_var = (Ident.make_w_id id.name Ident.Stream, bty) in
+  let n_var = (Ident.make_stream (id.name ^ "_tmp") node_name, bty) in
   ((VMap.add (fst n_var) ck_a vars_map, add_var vars_patt n_var ck_a), n_var)
 
 (* just like normalization, we might need to add local variables, so we have to pass around the environment (one map from ident to clock_arg, and the pattern of local variables which we extend along the way) *)
-let duplicate_fby (vars_map, vars_patt) eqs =
+let duplicate_fby node_name (vars_map, vars_patt) eqs =
   let aux eq ((vars_map, vars_patt), eq_list) =
     match eq with
     | NEQ_fby (x, c, ne) ->
         (* that's a lot of words just to say x = x'; x' = v fby ne... *)
-        let (vars_map, vars_patt), x' = copy_var (vars_map, vars_patt) x in
+        let (vars_map, vars_patt), x' = copy_var node_name (vars_map, vars_patt) x in
         let bty = snd x in
         let loc = ne.nexpr_loc in
         let x'_ne =
@@ -159,14 +159,14 @@ let build_reads equs =
   Array.iteri handle_eq equs;
   !reads
 
-let schedule_equs loc vars_map equs_l =
+let schedule_equs loc node_name vars_map equs_l =
   (* this is mostly like scheduling.ml, except the dependencies are a bit different *)
 
   (* step 0: duplicate fby introducing temp variables *)
   (* since we will do a quite heavy use of equations as graph structure, it is more convenient to store them as integers and use an int-indexed graph *)
   (* we need to introduce the new variables at the end of the pattern, otherwise the references to local variables by their index in the signature might not work *)
   let unit_patt = { cpatt_desc = CP_unit; cpatt_type = TY_unit; cpatt_loc = loc } in
-  let (_, vars_patt), equs_l = duplicate_fby (vars_map, Box_c_patt unit_patt) equs_l in
+  let (_, vars_patt), equs_l = duplicate_fby node_name (vars_map, Box_c_patt unit_patt) equs_l in
   let equs = Array.of_list equs_l in
   let n_equs = Array.length equs in
 
@@ -230,7 +230,7 @@ let schedule node =
   let vars_map = add_var_nepatt vars_map output in
   let vars_map = add_var_patt vars_map temp in
 
-  let Box_c_patt new_temp, equs = schedule_equs node.nn_loc vars_map node.nn_equs in
+  let Box_c_patt new_temp, equs = schedule_equs node.nn_loc node.nn_name vars_map node.nn_equs in
   let (Box_c_patt temp) = concat_c_patt temp new_temp in
   { node with nn_equs = equs; nn_desc = CF_desc (input, output, temp, n_abs_clock) }
 

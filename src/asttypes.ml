@@ -18,3 +18,9 @@ module VMap = Map.Make (struct
 
   let compare (v1 : Ident.t) (v2 : Ident.t) = compare v1.id v2.id
 end)
+
+module VSet = Set.Make (struct
+  type t = Ident.t
+
+  let compare (v1 : Ident.t) (v2 : Ident.t) = compare v1.id v2.id
+end)

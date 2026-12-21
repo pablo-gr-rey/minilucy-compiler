@@ -39,16 +39,17 @@ module IMap = Map.Make (Ident)
 (* this preserves typing! *)
 let rec convert_expr : type a.
     boxed_t_patt ->
+    Ident.t ->
     e_equation list ->
     boxed_e_node IMap.t ->
     a t_expr ->
     boxed_t_patt * e_equation list * boxed_e_node IMap.t * a t_ne_patt =
- fun n_locs n_equs node_map te ->
+ fun n_locs node_name n_equs node_map te ->
   let ty = te.texpr_ty in
   (* build a new var, assign it to the expression, and returns it *)
   let mk_with_var bty expr =
-    let n_locs, n_equs, node_map, nee = expand_expr n_locs n_equs node_map expr in
-    let new_var = (Ident.make_temp Ident.Stream, bty) in
+    let n_locs, n_equs, node_map, nee = expand_expr n_locs node_name n_equs node_map expr in
+    let new_var = (Ident.make_stream "tmp" node_name, bty) in
     let new_eq =
       EQ_eq
         ( {
@@ -73,9 +74,9 @@ let rec convert_expr : type a.
   | TE_pair (te1, te2) ->
       let (NTY_pair (bty, _)) = te.texpr_ty in
       (* type checker knows that the type is necessarily of this form because it has a product type! this avoids useless runtime checks *)
-      let n_locs, n_equs, node_map, p1 = convert_expr n_locs n_equs node_map te1 in
+      let n_locs, n_equs, node_map, p1 = convert_expr n_locs node_name n_equs node_map te1 in
       (* it is also useful because it means that p1 is necessarily a single var, since it has a bty type *)
-      let n_locs, n_equs, node_map, p2 = convert_expr n_locs n_equs node_map te2 in
+      let n_locs, n_equs, node_map, p2 = convert_expr n_locs node_name n_equs node_map te2 in
       let var =
         match (p1.tnepatt_desc, p1.tnepatt_type, bty) with
         (* we include the type and bty to help ocaml refute the cases, otherwise it can't do it automatically *)
@@ -89,15 +90,15 @@ let rec convert_expr : type a.
        fun nety n_locs ->
         match nety with
         | NTY_bty bty ->
-            let new_var = (Ident.make_temp Ident.Stream, bty) in
+            let new_var = (Ident.make_stream "tmp" node_name, bty) in
             (mk_nepatt_nty (TPNE_var new_var) (NTY_bty bty), Typing.cons_patt new_var n_locs)
         | NTY_pair (bty, nety) ->
-            let new_var = (Ident.make_temp Ident.Stream, bty) in
+            let new_var = (Ident.make_stream "tmp" node_name, bty) in
             let new_patt, n_locs = build_patt nety n_locs in
             ( mk_nepatt_nty (TPNE_cons (new_var, new_patt)) (NTY_pair (bty, nety)),
               Typing.cons_patt new_var n_locs )
       in
-      let n_locs, n_equs, node_map, nee = expand_expr n_locs n_equs node_map te in
+      let n_locs, n_equs, node_map, nee = expand_expr n_locs node_name n_equs node_map te in
       let patt, n_locs = build_patt te.texpr_ty n_locs in
       let new_eq = EQ_eq (patt, nee) in
       (n_locs, new_eq :: n_equs, node_map, patt)
@@ -105,11 +106,12 @@ let rec convert_expr : type a.
 (* this preserves typing! *)
 and expand_expr : type a.
     boxed_t_patt ->
+    Ident.t ->
     e_equation list ->
     boxed_e_node IMap.t ->
     a t_expr ->
     boxed_t_patt * e_equation list * boxed_e_node IMap.t * a e_expr =
- fun n_locs n_equs node_map te ->
+ fun n_locs node_name n_equs node_map te ->
   let ty = te.texpr_ty in
   let mk_expr eed = { eexpr_desc = eed; eexpr_ty = ty; eexpr_loc = te.texpr_loc } in
   let mk eed = (n_locs, n_equs, node_map, mk_expr eed) in
@@ -117,13 +119,13 @@ and expand_expr : type a.
   | TE_const c -> mk (EE_const c)
   | TE_ident id -> mk (EE_ident id)
   | TE_pair (te1, te2) ->
-      let n_locs, n_equs, node_map, ee1 = expand_expr n_locs n_equs node_map te1 in
-      let n_locs, n_equs, node_map, ee2 = expand_expr n_locs n_equs node_map te2 in
+      let n_locs, n_equs, node_map, ee1 = expand_expr n_locs node_name n_equs node_map te1 in
+      let n_locs, n_equs, node_map, ee2 = expand_expr n_locs node_name n_equs node_map te2 in
       (n_locs, n_equs, node_map, mk_expr (EE_pair (ee1, ee2)))
   | TE_app (func, args) ->
       (* this is the core, and the only non-trivial part, of this function) *)
       (* for every argument which is not already a TE_ident, we create a new temporary variable, add an equation setting this variable to the argument and replace it in the list *)
-      let n_locs, n_equs, node_map, patt = convert_expr n_locs n_equs node_map args in
+      let n_locs, n_equs, node_map, patt = convert_expr n_locs node_name n_equs node_map args in
       let tpatt =
         {
           tpatt_desc = TP_patt patt;
@@ -163,8 +165,8 @@ and get_enode : type a b.
       | _ -> error dummy_loc (UnexpectedENodeType node.tn_name))
 (* should not happen *)
 
-and expand_eq n_locs n_equs node_map (TQ_eq (patt, expr)) =
-  let n_locs, n_equs, node_map, ee = expand_expr n_locs n_equs node_map expr in
+and expand_eq n_locs node_name n_equs node_map (TQ_eq (patt, expr)) =
+  let n_locs, n_equs, node_map, ee = expand_expr n_locs node_name n_equs node_map expr in
   (n_locs, EQ_eq (patt, ee) :: n_equs, node_map)
 
 (* this preserves typing! *)
@@ -174,7 +176,7 @@ and expand_node : type a b.
   let (TN_desc (input, output, locs)) = node.tn_desc in
   let Box_t_patt n_locs, n_equs, node_map =
     List.fold_left
-      (fun (n_locs, n_equs, node_map) eq -> expand_eq n_locs n_equs node_map eq)
+      (fun (n_locs, n_equs, node_map) eq -> expand_eq n_locs node.tn_name n_equs node_map eq)
       (Box_t_patt locs, [], node_map) node.tn_equs
   in
   ( node_map,

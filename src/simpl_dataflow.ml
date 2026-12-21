@@ -36,7 +36,7 @@ let simpl_dataflow node =
 
   let add_vkind kind (t : typed_var) =
     let id, _, _ = t in
-    (* Format.printf "added variable %a@\n" Ident.print id; *)
+    (* Format.printf "added variable %a@\n" Ident.print_full id; *)
     v2kind := VMap.add id (kind, t) !v2kind
   in
   List.iter (add_vkind V_input) node.nn_input;
@@ -61,20 +61,20 @@ let simpl_dataflow node =
     (* note that we need to consider the root of v2 *)
     (* for tmp1 = ...; tmp2 = tmp1; output = tmp2 we should replace tmp1 by output, not tmp2 *)
     let v2 = find_root v2 in
-    if not (VMap.mem v1 !v2kind) then error_ "unknown variable %a" Ident.print v1;
-    if not (VMap.mem v2 !v2kind) then error_ "unknown variable %a" Ident.print v2;
+    if not (VMap.mem v1 !v2kind) then error_ "unknown variable %a" Ident.print_full v1;
+    if not (VMap.mem v2 !v2kind) then error_ "unknown variable %a" Ident.print_full v2;
     let kind1, (_, ty1, ck1) = VMap.find v1 !v2kind
     and kind2, (_, ty2, ck2) = VMap.find v2 !v2kind in
     if ty1 <> ty2 then
-      error_ "simpl error: found an equation %a = %a but type mismatch: %a vs %a" Ident.print v1
-        Ident.print v2 print_base_type ty1 print_base_type ty2;
+      error_ "simpl error: found an equation %a = %a but type mismatch: %a vs %a" Ident.print_full
+        v1 Ident.print_full v2 print_base_type ty1 print_base_type ty2;
     if ck1 <> ck2 then
-      error_ "simpl error: found an equation %a = %a but clock mismatch: %a vs %a" Ident.print v1
-        Ident.print v2 print_clock ck1 print_clock ck2;
+      error_ "simpl error: found an equation %a = %a but clock mismatch: %a vs %a" Ident.print_full
+        v1 Ident.print_full v2 print_clock ck1 print_clock ck2;
 
     let add vold vnew =
       if VMap.mem vold !var_rep then
-        error_ "simpl error: variable %a replaced twice" Ident.print vold;
+        error_ "simpl error: variable %a replaced twice" Ident.print_full vold;
       var_rep := VMap.add vold vnew !var_rep
     in
     match (kind1, kind2) with
@@ -111,7 +111,7 @@ let simpl_dataflow node =
               true_parent
           end
       | Some None ->
-          error_ "causality problem: cyclic definition starting from var %a" Ident.print v
+          error_ "causality problem: cyclic definition starting from var %a" Ident.print_full v
       | Some (Some true_parent) -> true_parent
     in
     VMap.iter (fun v _ -> ignore (compute v)) !var_rep
@@ -178,7 +178,7 @@ let simpl_dataflow node =
       (* Format.printf "finished one step!@\n";
       VMap.iter
         (fun vold vnew ->
-          Format.printf "\treplaced %a by %a@\n" Ident.print vold Ident.print (Option.get vnew))
+          Format.printf "\treplaced %a by %a@\n" Ident.print_full vold Ident.print_full (Option.get vnew))
         !final;
       Format.printf "%a@\n" Norm_ast_printer.print_node
         { node with nn_local = VMap.fold filter_var !v2kind []; nn_equs = n_eq_list }; *)

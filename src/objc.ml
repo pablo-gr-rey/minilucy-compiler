@@ -18,7 +18,7 @@ let error loc err = raise (Error (loc, err))
 let error_other loc fmt = kasprintf (fun s -> raise (Error (loc, ObjcError s))) fmt
 
 let report fmt = function
-  | UnknownVar id -> fprintf fmt "internal error in objc: unknown variable %a" Ident.print id
+  | UnknownVar id -> fprintf fmt "internal error in objc: unknown variable %a" Ident.print_full id
   | InvalidClockIndex i ->
       fprintf fmt "internal error in objc: clock index %d out of range of abstract clocks" i
   | InvalidClockArgType (var, id) ->
@@ -29,7 +29,7 @@ let report fmt = function
       fprintf fmt
         "internal error in objc: variable %a is on the left side of an FBY equation, but is not a \
          state variable"
-        Ident.print id
+        Ident.print_full id
   | ObjcError s -> fprintf fmt "%s" s
 
 let find_var loc vars_type id =
@@ -98,7 +98,7 @@ let translate_eq eq ctx =
       }
   | NEQ_app (patt, f, args, insts_ck) ->
       let oce_args = translate_patt ctx args in
-      let o = (Ident.make_w_id f.nn_name.name Object, f) in
+      let o = (Ident.make_obj f.nn_name.name ctx.occ_node_name, f) in
       (* TODO: to include less IF's, if the function has only one clock argument, we could move it to base and here control the step call on this clock instead *)
       {
         ctx with
@@ -181,7 +181,7 @@ let translate_node node =
   let vars_map = add_var_patt vars_map vars Vlocal in
 
   let mk_clock_var i : bool typed_var =
-    (Ident.make ("ck_" ^ string_of_int i) Ident.Stream, BTY_bool)
+    (Ident.make_stream ("ck_" ^ string_of_int i) node.nn_name, BTY_bool)
   in
   let abs_clocks = Array.init n_abs_clocks mk_clock_var in
 
@@ -198,6 +198,7 @@ let translate_node node =
       occ_stmts = [];
       occ_vars_type = vars_map;
       occ_abs_clocks = abs_clocks;
+      occ_node_name = node.nn_name;
     }
   in
 
