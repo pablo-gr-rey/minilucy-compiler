@@ -15,6 +15,7 @@ let simpl_only = ref false
 let sched_fby_only = ref false
 let objc_only = ref false
 let verbose = ref false
+let no_simpl = ref false
 let c_folder = ref "."
 let gen_c_main = ref false
 let compare_hept = ref false
@@ -34,6 +35,7 @@ let spec =
     ("-sched-only", Arg.Set sched_fby_only, "  stops after scheduling fbys");
     ("-objc-only", Arg.Set objc_only, "  stops after conversion to Obj-C");
     ("-verbose", Arg.Set verbose, "print intermediate transformations");
+    ("-no-simpl", Arg.Set no_simpl, "skip the simplification step");
     ("-v", Arg.Set verbose, "print intermediate transformations");
     ("-print-id", Arg.Set Ident.print_id, "print variables ID");
     ("-output-folder", Arg.Set_string c_folder, "folder where .c and .h files are written");
@@ -150,18 +152,16 @@ let () =
     end;
     if !sched_only then exit 0;
 
-    let simpl_nt = sched_nt in
-    (* TODO *)
-    (*
-    let simpl_nt = List.map Simpl_dataflow.simpl_dataflow sched_nt in
-    if !verbose then begin
+    let simpl_nt =
+      if !no_simpl then sched_nt else List.map Simpl_dataflow.simpl_dataflow_boxed sched_nt
+    in
+    if !verbose && not !no_simpl then begin
       Format.printf "/**************************************/@.";
       Format.printf "/* Simplified norm ast                */@.";
       Format.printf "/**************************************/@.";
-      Norm_ast_printer.print_node_list_std simpl_nt
+      Norm_ast_printer.print_nnode_list_std simpl_nt
     end;
     if !simpl_only then exit 0;
-    *)
 
     let fby_sched_nt = List.map Schedule_fby.schedule_boxed simpl_nt in
     if !verbose then begin

@@ -81,3 +81,12 @@ and boxed_c_ne_patt = Box_c_ne_patt : 'a c_ne_patt -> boxed_c_ne_patt
 and _ c_patt_desc = CP_patt : 'a c_ne_patt -> 'a c_patt_desc | CP_unit : unit c_patt_desc
 and 'a c_patt = { cpatt_desc : 'a c_patt_desc; cpatt_type : 'a ty; cpatt_loc : location }
 and boxed_c_patt = Box_c_patt : 'a c_patt -> boxed_c_patt
+
+let rec list_of_cnepatt : type a. a c_ne_patt -> (boxed_typed_var * clock_arg) list =
+ fun nep ->
+  match nep.cnepatt_desc with
+  | CPNE_var (x, ck) -> [ (Box_typed_var x, ck) ]
+  | CPNE_cons (x, ck, nep') -> (Box_typed_var x, ck) :: list_of_cnepatt nep'
+
+let list_of_cpatt : type a. a c_patt -> (boxed_typed_var * clock_arg) list =
+ fun ne -> match ne.cpatt_desc with CP_unit -> [] | CP_patt nep -> list_of_cnepatt nep

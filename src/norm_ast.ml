@@ -54,6 +54,8 @@ and 'a n_expr = {
   nexpr_loc : location;
 }
 
+and boxed_n_expr = Box_n_expr : 'a n_expr -> boxed_n_expr
+
 and _ n_cexpr_desc =
   | NCE_expr : 'a n_expr -> 'a n_cexpr_desc
   | NCE_merge : bool typed_var * 'a n_cexpr * 'a n_cexpr -> 'a n_cexpr_desc

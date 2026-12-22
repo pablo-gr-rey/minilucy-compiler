@@ -115,15 +115,6 @@ let rec join_stmt = function
       join_stmt (merged :: l)
   | s :: l -> s :: join_stmt l
 
-let rec list_of_nepatt : type a. a c_ne_patt -> boxed_typed_var list =
- fun nep ->
-  match nep.cnepatt_desc with
-  | CPNE_var (x, _) -> [ Box_typed_var x ]
-  | CPNE_cons (x, _, nep') -> Box_typed_var x :: list_of_nepatt nep'
-
-let list_of_patt : type a. a c_patt -> boxed_typed_var list =
- fun ne -> match ne.cpatt_desc with CP_unit -> [] | CP_patt nep -> list_of_nepatt nep
-
 let rec ocnepatt_of_cnepatt : type a.
     (Ident.t -> clock_arg -> clock) -> a c_ne_patt -> a oc_ne_c_patt =
  fun f nep ->
@@ -194,7 +185,7 @@ let translate_node node =
       occ_mem = TVSet.empty;
       occ_init = [];
       occ_insts = [];
-      occ_vars = TVSet.of_list (list_of_patt vars);
+      occ_vars = TVSet.of_list (List.map fst (list_of_cpatt vars));
       occ_stmts = [];
       occ_vars_type = vars_map;
       occ_abs_clocks = abs_clocks;

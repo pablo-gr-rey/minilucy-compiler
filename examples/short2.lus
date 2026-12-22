@@ -31,3 +31,12 @@ node test() returns (o: int);
 let
    o = ((1 + 2) -> 3);
 tel;
+
+node test_rep(e: bool) returns (c: int);
+var a, b: int; d: bool;
+let
+   d = e;
+   a = merge d (true -> 1 when d) (false -> 1 when not d);
+   b = a;
+   c = b + 1;
+tel;
