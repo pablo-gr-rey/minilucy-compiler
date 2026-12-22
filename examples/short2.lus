@@ -27,9 +27,9 @@
 --     o = 0 fby (1 + 4 -> pre o);
 -- tel;
 
-node test() returns (o: int);
+node test(a: int) returns (o1, o2: int);
 let
-   o = ((1 + 2) -> 3);
+   (o1, o2) = (1 -> 3, 3 -> 3);
 tel;
 
 node test_rep(e: bool) returns (c: int);

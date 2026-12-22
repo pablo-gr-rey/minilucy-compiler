@@ -33,9 +33,24 @@ let report fmt = function
       fprintf fmt "internal error in norm: clock signature refers to index %d out of range" id
   | Other s -> fprintf fmt "%s" s
 
+module CKMap = Map.Make (struct
+  type t = clock
+
+  (* compare x y returns 0 if x is equal to y, a negative integer if x is less than y, and a positive integer if x is greater than y *)
+  (* this is lexicographical order (in reverse), with abstract clock variables lower than all variables, and false < true *)
+  let rec compare (ck1 : clock) (ck2 : clock) =
+    match (ck1, ck2) with
+    | CK_var v1, CK_var v2 -> Stdlib.compare v1 v2
+    | CK_var _, _ -> -1
+    | _, CK_var _ -> 1
+    | CK_on (_, false, _), CK_on (_, true, _) -> -1
+    | CK_on (_, true, _), CK_on (_, false, _) -> -1
+    | CK_on (ck1', _, (v1, _)), CK_on (ck2', _, (v2, _)) ->
+        if v1 = v2 then compare ck1' ck2' else if v1.id < v2.id then -1 else 1
+end)
+
 (* why doesn't ocaml have these super useful functions in its stdlib?? *)
 (* what do you mean, this isn't very idiomatic? *)
-(* TODO: build arbitrary arity functions? *)
 let rec map3 f l1 l2 l3 =
   match (l1, l2, l3) with
   | [], [], [] -> []
@@ -108,6 +123,7 @@ let check_all_eq = function
   - a map from node name to n_node (for node calls)
   - a map from ident to the corresponding typed_var, clock, var_kind, and index in the corresponding input/output/var pattern (to be able to build the clocks of the new vars)
   - the list of the added temporary variables (along with their clocks)
+  - a map from clock to truefbyfalse variables already added
   - the number of temporary variables
   - the current equation list
 and return all of that in case it was modified *)
@@ -118,6 +134,7 @@ let rec single_texpr_to_nexpr : type a.
     boxed_n_node VMap.t
     * (boxed_typed_var * clock * var_kind * int) VMap.t
     * (boxed_typed_var * clock) list
+    * bool typed_var CKMap.t
     * int
     * n_eq list ->
     Ident.t ->
@@ -126,6 +143,7 @@ let rec single_texpr_to_nexpr : type a.
     (boxed_n_node VMap.t
     * (boxed_typed_var * clock * var_kind * int) VMap.t
     * (boxed_typed_var * clock) list
+    * bool typed_var CKMap.t
     * int
     * n_eq list)
     * a n_expr =
@@ -133,7 +151,7 @@ let rec single_texpr_to_nexpr : type a.
   let loc = expr.cexpr_loc in
   let find_var ?n_env id =
     (* if n_env = None then printf "find_var used with None\n" else printf "find_var used with env\n"; *)
-    let _, vars_map, _, _, _ = Option.value n_env ~default:env in
+    let _, vars_map, _, _, _, _ = Option.value n_env ~default:env in
     match VMap.find_opt id vars_map with Some s -> s | None -> error loc (UnknownVar id)
   in
   let mk ?n_env desc =
@@ -171,6 +189,7 @@ let rec single_texpr_to_nexpr : type a.
         boxed_n_node VMap.t
         * (boxed_typed_var * clock * var_kind * int) VMap.t
         * (boxed_typed_var * clock) list
+        * bool typed_var CKMap.t
         * int
         * n_eq list ->
       a t_ne_patt ->
@@ -185,6 +204,7 @@ let rec single_texpr_to_nexpr : type a.
         boxed_n_node VMap.t
         * (boxed_typed_var * clock * var_kind * int) VMap.t
         * (boxed_typed_var * clock) list
+        * bool typed_var CKMap.t
         * int
         * n_eq list ->
       a t_patt ->
@@ -206,33 +226,43 @@ let rec single_texpr_to_nexpr : type a.
   let add_var ?n_env bty ck =
     let n_id = Ident.make_stream "tmp" node_name in
     let ty_v = Box_typed_var (n_id, bty) in
-    let node_map, vars_map, vars_list, nvars, eq_list = Option.value n_env ~default:env in
+    let node_map, vars_map, vars_list, tfbyf_map, nvars, eq_list =
+      Option.value n_env ~default:env
+    in
     ( ( node_map,
         VMap.add n_id (ty_v, ck, Vlocal, nvars) vars_map,
         (ty_v, ck) :: vars_list,
+        tfbyf_map,
         nvars + 1,
         eq_list ),
       (n_id, bty) )
   in
   (* add an equation to the environment *)
-  let add_eq eq (node_map, vars_map, vars_list, nvars, eq_list) =
-    (node_map, vars_map, vars_list, nvars, eq :: eq_list)
+  let add_eq eq (node_map, vars_map, vars_list, tfbyf_map, nvars, eq_list) =
+    (node_map, vars_map, vars_list, tfbyf_map, nvars, eq :: eq_list)
   in
   (* create a new truefbyfalse variable *)
   (* TODO: this could memoize and only use it once if it's the same clock *)
-  let mk_truefbyfalse ck =
-    let env, temp = add_var BTY_bool ck in
-    let nexpr_false =
-      {
-        nexpr_desc = NE_const (TC_bool false);
-        nexpr_ty = BTY_bool;
-        nexpr_clock = NEC_shape (NECK_ck ck, Shape_bty BTY_bool);
-        nexpr_loc = loc;
-      }
-    in
-    let neq = NEQ_fby (temp, TC_bool true, nexpr_false) in
-    let env = add_eq neq env in
-    (env, temp)
+  let mk_truefbyfalse env ck =
+    let _, _, _, tfbyf_map, _, _ = env in
+    match CKMap.find_opt ck tfbyf_map with
+    | None ->
+        let (node_map, vars_map, vars_list, tfbyf_map, nvars, eq_list), temp =
+          add_var BTY_bool ck
+        in
+        let tfbyf_map = CKMap.add ck temp tfbyf_map in
+        let nexpr_false =
+          {
+            nexpr_desc = NE_const (TC_bool false);
+            nexpr_ty = BTY_bool;
+            nexpr_clock = NEC_shape (NECK_ck ck, Shape_bty BTY_bool);
+            nexpr_loc = loc;
+          }
+        in
+        let neq = NEQ_fby (temp, TC_bool true, nexpr_false) in
+        let env = add_eq neq (node_map, vars_map, vars_list, tfbyf_map, nvars, eq_list) in
+        (env, temp)
+    | Some temp -> (env, temp)
   in
   let ck = match (expr.cexpr_clock, bty) with NEC_shape (NECK_ck ck, _), _ -> ck | _ -> . in
   match expr.cexpr_desc with
@@ -305,12 +335,12 @@ let rec single_texpr_to_nexpr : type a.
       | TYP_arrow, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ }
         ->
           (* a -> b is equivalent to var c = true fby false; if c then a else b *)
-          let env, temp = mk_truefbyfalse ck in
+          let env, temp = mk_truefbyfalse env ck in
           mk_if ~n_env:env temp v1 v2
       | TYP_fby, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
           (* v1 fby v2 is equivalent to if true fby false then v1 else nil fby v2 *)
           (* e.g. temp_cond = true fby false; temp_dum = nil fby v2; if temp_cond then v1 else temp_dum *)
-          let env, temp_cond = mk_truefbyfalse ck in
+          let env, temp_cond = mk_truefbyfalse env ck in
           let env, temp_dum = add_var ~n_env:env bty ck in
           let eq = NEQ_fby (temp_dum, make_nil bty, mk_id_expr ~n_env:env v2) in
           let env = add_eq eq env in
@@ -353,11 +383,11 @@ let rec single_texpr_to_nexpr : type a.
   | CE_app (CTYF_node cnode, args, cks) ->
       (* since we know that the function returns a bty, we need one new temporary var, and to add a new equation temp = f(args); return temp *)
       let env, temp = add_var bty ck in
-      let node_map, vars_map, vars_list, nvars, eq_list = env in
+      let node_map, vars_map, vars_list, tfbyf_map, nvars, eq_list = env in
       let node_map, n_node = get_nnode node_map cnode in
       let nep = { tnepatt_desc = TPNE_var temp; tnepatt_type = NTY_bty bty; tnepatt_loc = loc } in
       let eq = NEQ_app (nep, n_node, mk_ids_nexprpatt args, cks) in
-      let env = add_eq eq (node_map, vars_map, vars_list, nvars, eq_list) in
+      let env = add_eq eq (node_map, vars_map, vars_list, tfbyf_map, nvars, eq_list) in
       (env, mk_id_expr ~n_env:env temp)
   | CE_pair _ ->
       begin match bty with _ -> .
@@ -368,6 +398,7 @@ and single_texpr_to_ncexpr : type a.
     boxed_n_node VMap.t
     * (boxed_typed_var * clock * var_kind * int) VMap.t
     * (boxed_typed_var * clock) list
+    * bool typed_var CKMap.t
     * int
     * n_eq list ->
     Ident.t ->
@@ -376,6 +407,7 @@ and single_texpr_to_ncexpr : type a.
     (boxed_n_node VMap.t
     * (boxed_typed_var * clock * var_kind * int) VMap.t
     * (boxed_typed_var * clock) list
+    * bool typed_var CKMap.t
     * int
     * n_eq list)
     * a n_cexpr =
@@ -384,7 +416,7 @@ and single_texpr_to_ncexpr : type a.
   (* for all other cases, we just return NCE_expr (single_texpr_to_nexpr) *)
   let loc = expr.cexpr_loc in
   let find_var ?n_env id =
-    let _, vars_map, _, _, _ = Option.value n_env ~default:env in
+    let _, vars_map, _, _, _, _ = Option.value n_env ~default:env in
     match VMap.find_opt id vars_map with Some s -> s | None -> error loc (UnknownVar id)
   in
   (* build a shape from a single ck*)
@@ -441,7 +473,7 @@ and single_texpr_to_ncexpr : type a.
 and ceq_to_neq env node_name (CQ_eq (vars, expr)) =
   (* we know that pairs cannot appear anywhere in the tree, which would be very annoying *)
   (* in fact, an equation is either (x, y, ...) = pair(expr1, expr2), so we normalize x = expr1 and y, ... = expr2, ... ; patt = f(args), which we can normalize directly since the arguments are all identifiers; or x = expr which has a single type *)
-  let _, vars_map, _, _, _ = env in
+  let _, vars_map, _, _, _, _ = env in
   let loc = expr.cexpr_loc in
   let find_var id =
     match VMap.find_opt id vars_map with
@@ -471,8 +503,8 @@ and ceq_to_neq env node_name (CQ_eq (vars, expr)) =
     | TP_patt nepatt -> NEXPP_patt (mk_ids_nexprnepatt nepatt)
   in
   (* add an equation to the environment *)
-  let add_eq eq (node_map, vars_map, vars_list, nvars, eq_list) =
-    (node_map, vars_map, vars_list, nvars, eq :: eq_list)
+  let add_eq eq (node_map, vars_map, vars_list, tfbyf_map, nvars, eq_list) =
+    (node_map, vars_map, vars_list, tfbyf_map, nvars, eq :: eq_list)
   in
   (* let ck = match (expr.cexpr_clock, bty) with NEC_shape (NECK_ck ck, _), _ -> ck | _ -> . in *)
   match (vars.tnepatt_desc, expr.cexpr_desc, expr.cexpr_ty) with
@@ -482,9 +514,9 @@ and ceq_to_neq env node_name (CQ_eq (vars, expr)) =
       let env = add_eq (NEQ_ce (x, ncexpr1)) env in
       ceq_to_neq env node_name (CQ_eq (nep, rest))
   | _, CE_app (CTYF_node cnode, args, cks), _ ->
-      let node_map, vars_map, vars_list, nvars, eq_list = env in
+      let node_map, vars_map, vars_list, tfbyf_map, nvars, eq_list = env in
       let node_map, nnode = get_nnode node_map cnode in
-      let env = (node_map, vars_map, vars_list, nvars, eq_list) in
+      let env = (node_map, vars_map, vars_list, tfbyf_map, nvars, eq_list) in
       add_eq (NEQ_app (vars, nnode, mk_ids_nexprpatt args, cks)) env
   | TPNE_var x, _, NTY_bty bty ->
       let env, ncexpr = single_texpr_to_ncexpr env node_name bty expr in
@@ -579,10 +611,10 @@ and norm_node : type a b.
   let vars_map, nvars = add_var_patt vars_map temp Vlocal in
 
   (* then, we type all equations *)
-  let node_map, vars_map, vars_list, _, eq_list =
+  let node_map, vars_map, vars_list, _, _, eq_list =
     List.fold_left
       (fun env eq -> ceq_to_neq env cnode.cn_name eq)
-      (node_map, vars_map, [], nvars, [])
+      (node_map, vars_map, [], CKMap.empty, nvars, [])
       cnode.cn_equs
   in
 
