@@ -224,8 +224,11 @@ let print_patt : type a. bool -> bool -> formatter -> a t_patt -> unit =
   | TP_patt p -> print_ne_patt_desc print_ty fmt p.tnepatt_desc
   | TP_unit -> ()
 
-let print_teq fmt = function
+let rec print_teq fmt = function
   | TQ_eq (patt, expr) -> fprintf fmt "@[%a@] = @[%a@];" (print_ne_patt false) patt print_texpr expr
+  | TQ_reset (teq_list, cond) ->
+      fprintf fmt "reset @[<v 4>@;%a@]@;every (%a)" (print_list_eol print_teq) teq_list print_texpr
+        cond
 
 let print_tnode : type a b. formatter -> (a, b) t_node -> unit =
  fun fmt nd ->
@@ -242,4 +245,4 @@ let print_tnode : type a b. formatter -> (a, b) t_node -> unit =
         print_var local (print_list_eol print_teq) nd.tn_equs
 
 let print_tnode_list ndl =
-  List.iter (fun (Box_t_node nd) -> Format.printf "%a@\n@." print_tnode nd) ndl
+  List.iter (fun (Box_t_node nd) -> Format.printf "%a@;@." print_tnode nd) ndl

@@ -80,12 +80,18 @@ let print_nexpp : type a. formatter -> a n_expr_patt -> unit =
  fun fmt nep -> match nep with NEXPP_unit -> () | NEXPP_patt nenep -> print_nneexpp fmt nenep
 
 let print_neq fmt = function
-  | NEQ_ce ((var, _), nce) -> fprintf fmt "@[%a = @[%a@]@]" Ident.print_full var print_ncexpr nce
-  | NEQ_fby ((var, _), cst, ne) ->
-      fprintf fmt "@[%a = @[%a@] fby @[%a@]@]" Ident.print_full var print_const cst print_nexpr ne
-  | NEQ_app (patt, f, nep, cks) ->
+  | NEQ_ce ((var, _), nce, None) ->
+      fprintf fmt "@[%a = @[%a@]@]" Ident.print_full var print_ncexpr nce
+  | NEQ_ce ((var, _), nce, Some (resets, v)) ->
+      fprintf fmt "@[%a = @[%a@]@]    reset every %a with %a" Ident.print_full var print_ncexpr nce
+        (print_list print_nexpr ", ") resets print_const v
+  | NEQ_fby ((var, _), cst, ne, resets) ->
+      fprintf fmt "@[%a = @[%a@] fby @[%a@]@]" Ident.print_full var print_const cst print_nexpr ne;
+      if resets <> [] then fprintf fmt "    reset every %a" (print_list print_nexpr ", ") resets
+  | NEQ_app (patt, f, nep, cks, resets) ->
       fprintf fmt "@[(%a) = @[%a (@[%a@])@] {instancied with %a}@]" (print_ne_patt false) patt
-        Ident.print_full f.nn_name print_nexpp nep print_insts (cks, 0)
+        Ident.print_full f.nn_name print_nexpp nep print_insts (cks, 0);
+      if resets <> [] then fprintf fmt "    reset every %a" (print_list print_nexpr ", ") resets
 
 let print_nnode fmt node =
   let (CF_desc (input, output, vars, num_abs_var)) = node.nn_desc in

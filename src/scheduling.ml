@@ -72,17 +72,20 @@ let rec compute_read_nce eq reads { ncexpr_desc = nce; _ } =
 
 (* from a given equation, this returns the list of variables read by the equation *)
 let compute_write_read_neq eq reads = function
-  | NEQ_ce (_, nce) -> compute_read_nce eq reads nce
-  | NEQ_fby _ ->
-      reads
+  | NEQ_ce (_, nce, None) -> compute_read_nce eq reads nce
+  | NEQ_ce (_, _, Some _) ->
+      error dummy_loc "internal error in scheduling: found a NEQ_ce with reset conditions"
+  | NEQ_fby (_, _, _, resets) ->
+      List.fold_left (compute_read_ne eq) reads resets
       (* we only consider instantaneous dependencies, and after normalization left-side is a constant *)
-  | NEQ_app (_, _, patt, _) ->
+  | NEQ_app (_, _, patt, _, resets) ->
       let rec handle_nep : type a. ISet.t VMap.t -> a n_ne_expr_patt -> ISet.t VMap.t =
        fun reads nep ->
         match nep with
         | NEXPNEP_exp e -> compute_read_ne eq reads e
         | NEXPNEP_patt (e, nep') -> compute_read_ne eq (handle_nep reads nep') e
       in
+      let reads = List.fold_left (compute_read_ne eq) reads resets in
       begin match patt with NEXPP_unit -> reads | NEXPP_patt nep -> handle_nep reads nep
       end
 
@@ -122,8 +125,8 @@ let schedule_equs loc equs_l =
   in
 
   let handle_eq i = function
-    | NEQ_ce ((x, _), _) | NEQ_fby ((x, _), _, _) -> add_edges i x
-    | NEQ_app (patt, _, _, _) -> iter_patt (add_edges i) patt
+    | NEQ_ce ((x, _), _, _) | NEQ_fby ((x, _), _, _, _) -> add_edges i x
+    | NEQ_app (patt, _, _, _, _) -> iter_patt (add_edges i) patt
   in
   Array.iteri handle_eq equs;
 

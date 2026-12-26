@@ -456,23 +456,32 @@ let rec clock_expr : type a.
       let NEC_shape (ck, proof), insts = handle_fun prim_desc.cp_desc arg_patt in
       (node_map, mk (CE_app (CTYF_prim prim_desc, arg_patt, insts)) ck proof)
 
-and clock_equation node_map env vars_ck (EQ_eq (patt, expr)) =
+and clock_equation node_map env vars_ck (EQ_eq (patt, expr, resets)) =
   let loc = patt.tnepatt_loc in
   let node_map, expr = clock_expr node_map env vars_ck expr in
 
-  (* unify the left-hand and right-hand clocks *)
+  let unify_with_resets id =
+    List.iter
+      (fun (id_res, _) ->
+        VarEnv.unify env loc (find_var id vars_ck loc) (find_var id_res vars_ck loc))
+      resets
+  in
+  (* unify the left-hand and right-hand clocks, as well as each global reset *)
   let rec unify_nepatt : type a. a t_ne_patt -> a neclocks_shape -> unit =
    fun tpatt (NEC_shape (cks, proof)) ->
     match (tpatt.tnepatt_desc, cks, proof) with
-    | TPNE_var (id, _), NECK_ck ck, _ -> VarEnv.unify env loc (find_var id vars_ck loc) ck
+    | TPNE_var (id, _), NECK_ck ck, _ ->
+        VarEnv.unify env loc (find_var id vars_ck loc) ck;
+        unify_with_resets id
     | TPNE_cons ((id, _), tp), NECK_pair (ck, rest), Shape_pair (_, proof) ->
         VarEnv.unify env loc (find_var id vars_ck loc) ck;
+        unify_with_resets id;
         unify_nepatt tp (NEC_shape (rest, proof))
     | TPNE_cons _, NECK_ck _, Shape_bty _ -> . (* ocaml didn't have fuel left to try this one?...*)
     | _ -> .
   in
   unify_nepatt patt expr.cexpr_clock;
-  (node_map, CQ_eq (patt, expr))
+  (node_map, CQ_eq (patt, expr, resets))
 
 (* same remark as expansion: we are essentially memoizing the nodes we have already constructed. note that currently, at typing phase, all nodes must refer to previously typed node, so when we look up a node it should already exist. but in the future, it might be interesting to allow calls to nodes defined further down, as long as there is no cycle. *)
 and get_cnode : type a b.
@@ -522,8 +531,8 @@ and rebuild_clock_expr : type a. VarEnv.t -> abs_clock IMap.t -> a c_expr -> a c
       mk (CE_app (func, args, List.map (VarEnv.resolve_map env gen_map loc) ck_list))
   | _ -> .
 
-and rebuild_clock_eq env gen_map (CQ_eq (patt, expr)) =
-  CQ_eq (patt, rebuild_clock_expr env gen_map expr)
+and rebuild_clock_eq env gen_map (CQ_eq (patt, expr, resets)) =
+  CQ_eq (patt, rebuild_clock_expr env gen_map expr, resets)
 
 and clock_node : type a b.
     boxed_c_node VMap.t -> (a, b) e_node -> boxed_c_node VMap.t * (a, b) c_node =
@@ -821,18 +830,23 @@ let check_node_clock (Box_c_node cnode) =
     | _ -> .
   in
 
-  let check_eq (CQ_eq (patt, expr)) =
+  let check_eq (CQ_eq (patt, expr, resets)) =
     (* check that the expression is well-clocked *)
     check_expr expr;
 
-    (* check that the left-hand side and right-hand side have the same clocks *)
+    (* check that the left-hand side and right-hand side (and each reset condition) have the same clocks *)
+    let check_reset id loc =
+      List.iter (fun (id_res, _) -> assert_ck_eq (find_clock id) (find_clock id_res) loc) resets
+    in
     let rec check_patt : type a. a t_ne_patt -> a neclocks_shape -> unit =
      fun tne nec ->
       match (tne.tnepatt_desc, nec) with
       | TPNE_var (id, _), NEC_shape (NECK_ck ck, _) ->
-          assert_ck_eq ck (find_clock id) tne.tnepatt_loc
+          assert_ck_eq ck (find_clock id) tne.tnepatt_loc;
+          check_reset id tne.tnepatt_loc
       | TPNE_cons ((id, _), tne'), NEC_shape (NECK_pair (ck, nec'), Shape_pair (_, proof)) ->
           assert_ck_eq ck (find_clock id) tne.tnepatt_loc;
+          check_reset id tne.tnepatt_loc;
           check_patt tne' (NEC_shape (nec', proof))
       | _, NEC_shape (_, Shape_bty _) -> .
       | _ -> .

@@ -149,12 +149,12 @@ and print_cstmt ctx def fmt stmt =
       in
       iter_assign (list_of_nepatt vars) called_node.node_ret.struct_fields
       (* return struct should have no instances, only fields *)
-  | OCS_case ((x, _), ocsT, ocsF) ->
+  | OCS_case (cond, ocsT, ocsF) ->
       let print_else fmt () =
         if ocsF <> [] then
           fprintf fmt "@;else {@;@[<v 4>    %a@]@;}" (print_cstmts ctx false def) ocsF
       in
-      fprintf fmt "@[<v>if (%a) {@;@[<v 4>    %a@]@;}%a@]" (print_var def) x
+      fprintf fmt "@[<v>if (%a) {@;@[<v 4>    %a@]@;}%a@]" (print_cexpr ctx def) cond
         (print_cstmts ctx false def) ocsT print_else ()
 
 and print_cstmts ctx indent def fmt cstmts =

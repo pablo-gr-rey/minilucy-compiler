@@ -146,9 +146,35 @@ tel;
 node poly(a, b: int) returns (c, d, e: int; f: real);
 var g, h: int; j: bool;
 let
-    (g, h) = (test2(true)) fby (test2(false));
+    reset
+        (g, h) = (test2(true)) fby (test2(false));
+    every (a > b);
     (c, d) = if (a > 0) then (test_int(a, b), tt()) else test2(b < 0);
     j = ((a, b, g) = (b, a, g)) and ((a, b, a, h) <> (b, a, b, h));
     -- (e, f) = merge j (false -> (test_int(b when not j, a when not j), real_of_int(b when not j))) (true -> i_r(not j when j));
         (e, f) = merge j (false -> (test_int(b when not j, a when not j), 2.3 when not j)) (true -> i_r(not j when j));
+tel;
+
+
+node t_reset() returns (d, e: int);
+var c: bool;
+let
+   reset
+      e = d + 1;
+      d = (2 fby 3);
+   every (c and not c);
+   c = true fby false;
+tel;
+
+node fb_y() returns (d: int);
+let
+   d = 0 fby (1+d);
+tel;
+
+node res(c: bool) returns (d, e: int);
+let
+   reset
+      d = 0 fby (1+d);
+      e = fb_y();
+   every c;
 tel;

@@ -15,6 +15,7 @@
 	"div", DIV;
 	"else", ELSE;
 	"end", END;
+	"every", EVERY;
 	"false", CONST_BOOL(false);
 	"fby", FBY;
 	"if", IF;
@@ -27,6 +28,7 @@
 	"or", OR;
 	"pre", PRE;
 	"real", REAL;
+	"reset", RESET;
 	"returns", RETURNS;
 	"tel", TEL;
 	"then", THEN;

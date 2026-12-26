@@ -34,11 +34,11 @@ let report fmt = function
   | Other s -> fprintf fmt "%s" s
 
 module CKMap = Map.Make (struct
-  type t = clock
+  type t = clock * bool n_expr list
 
   (* compare x y returns 0 if x is equal to y, a negative integer if x is less than y, and a positive integer if x is greater than y *)
   (* this is lexicographical order (in reverse), with abstract clock variables lower than all variables, and false < true *)
-  let rec compare (ck1 : clock) (ck2 : clock) =
+  (* let rec compare (ck1 : clock) (ck2 : clock) =
     match (ck1, ck2) with
     | CK_var v1, CK_var v2 -> Stdlib.compare v1 v2
     | CK_var _, _ -> -1
@@ -46,7 +46,9 @@ module CKMap = Map.Make (struct
     | CK_on (_, false, _), CK_on (_, true, _) -> -1
     | CK_on (_, true, _), CK_on (_, false, _) -> -1
     | CK_on (ck1', _, (v1, _)), CK_on (ck2', _, (v2, _)) ->
-        if v1 = v2 then compare ck1' ck2' else if v1.id < v2.id then -1 else 1
+        if v1 = v2 then compare ck1' ck2' else if v1.id < v2.id then -1 else 1 *)
+
+  let compare e1 e2 = Stdlib.compare e1 e2
 end)
 
 (* why doesn't ocaml have these super useful functions in its stdlib?? *)
@@ -139,6 +141,7 @@ let rec single_texpr_to_nexpr : type a.
     * n_eq list ->
     Ident.t ->
     a bty ->
+    bool n_expr list ->
     a c_expr ->
     (boxed_n_node VMap.t
     * (boxed_typed_var * clock * var_kind * int) VMap.t
@@ -147,7 +150,7 @@ let rec single_texpr_to_nexpr : type a.
     * int
     * n_eq list)
     * a n_expr =
- fun env node_name bty expr ->
+ fun env node_name bty resets expr ->
   let loc = expr.cexpr_loc in
   let find_var ?n_env id =
     (* if n_env = None then printf "find_var used with None\n" else printf "find_var used with env\n"; *)
@@ -241,16 +244,15 @@ let rec single_texpr_to_nexpr : type a.
   let add_eq eq (node_map, vars_map, vars_list, tfbyf_map, nvars, eq_list) =
     (node_map, vars_map, vars_list, tfbyf_map, nvars, eq :: eq_list)
   in
-  (* create a new truefbyfalse variable *)
-  (* TODO: this could memoize and only use it once if it's the same clock *)
+  (* create a new truefbyfalse variable, depending on the clocks & the resets *)
   let mk_truefbyfalse env ck =
     let _, _, _, tfbyf_map, _, _ = env in
-    match CKMap.find_opt ck tfbyf_map with
+    match CKMap.find_opt (ck, resets) tfbyf_map with
     | None ->
         let (node_map, vars_map, vars_list, tfbyf_map, nvars, eq_list), temp =
           add_var BTY_bool ck
         in
-        let tfbyf_map = CKMap.add ck temp tfbyf_map in
+        let tfbyf_map = CKMap.add (ck, resets) temp tfbyf_map in
         let nexpr_false =
           {
             nexpr_desc = NE_const (TC_bool false);
@@ -259,7 +261,7 @@ let rec single_texpr_to_nexpr : type a.
             nexpr_loc = loc;
           }
         in
-        let neq = NEQ_fby (temp, TC_bool true, nexpr_false) in
+        let neq = NEQ_fby (temp, TC_bool true, nexpr_false, resets) in
         let env = add_eq neq (node_map, vars_map, vars_list, tfbyf_map, nvars, eq_list) in
         (env, temp)
     | Some temp -> (env, temp)
@@ -342,13 +344,13 @@ let rec single_texpr_to_nexpr : type a.
           (* e.g. temp_cond = true fby false; temp_dum = nil fby v2; if temp_cond then v1 else temp_dum *)
           let env, temp_cond = mk_truefbyfalse env ck in
           let env, temp_dum = add_var ~n_env:env bty ck in
-          let eq = NEQ_fby (temp_dum, make_nil bty, mk_id_expr ~n_env:env v2) in
+          let eq = NEQ_fby (temp_dum, make_nil bty, mk_id_expr ~n_env:env v2, resets) in
           let env = add_eq eq env in
           mk_if ~n_env:env temp_cond v1 temp_dum
       | TYP_pre _, TP_patt { tnepatt_desc = TPNE_var v; _ } ->
           (* pre v is equivalent to nil fby v *)
           let env, temp = add_var bty ck in
-          let eq = NEQ_fby (temp, make_nil bty, mk_id_expr ~n_env:env v) in
+          let eq = NEQ_fby (temp, make_nil bty, mk_id_expr ~n_env:env v, resets) in
           let env = add_eq eq env in
           (env, mk_id_expr ~n_env:env temp)
       | ( TYP_when (b, _),
@@ -375,7 +377,7 @@ let rec single_texpr_to_nexpr : type a.
               ncexpr_loc = loc;
             }
           in
-          let neq = NEQ_ce (temp, merge_expr) in
+          let neq = NEQ_ce (temp, merge_expr, None) in
           let env = add_eq neq env in
           (env, mk_id_expr ~n_env:env temp)
       | _ -> .
@@ -386,7 +388,7 @@ let rec single_texpr_to_nexpr : type a.
       let node_map, vars_map, vars_list, tfbyf_map, nvars, eq_list = env in
       let node_map, n_node = get_nnode node_map cnode in
       let nep = { tnepatt_desc = TPNE_var temp; tnepatt_type = NTY_bty bty; tnepatt_loc = loc } in
-      let eq = NEQ_app (nep, n_node, mk_ids_nexprpatt args, cks) in
+      let eq = NEQ_app (nep, n_node, mk_ids_nexprpatt args, cks, resets) in
       let env = add_eq eq (node_map, vars_map, vars_list, tfbyf_map, nvars, eq_list) in
       (env, mk_id_expr ~n_env:env temp)
   | CE_pair _ ->
@@ -403,6 +405,7 @@ and single_texpr_to_ncexpr : type a.
     * n_eq list ->
     Ident.t ->
     a bty ->
+    bool n_expr list ->
     a c_expr ->
     (boxed_n_node VMap.t
     * (boxed_typed_var * clock * var_kind * int) VMap.t
@@ -411,7 +414,7 @@ and single_texpr_to_ncexpr : type a.
     * int
     * n_eq list)
     * a n_cexpr =
- fun env node_name bty expr ->
+ fun env node_name bty resets expr ->
   (* we catch here the case of the merge, because it creates a useless new equation if we just use single_texpr_to_nexpr *)
   (* for all other cases, we just return NCE_expr (single_texpr_to_nexpr) *)
   let loc = expr.cexpr_loc in
@@ -464,13 +467,13 @@ and single_texpr_to_ncexpr : type a.
           ncexpr_loc = loc;
         } )
   | _ ->
-      let env, nexpr = single_texpr_to_nexpr env node_name bty expr in
+      let env, nexpr = single_texpr_to_nexpr env node_name bty resets expr in
       ( env,
         { ncexpr_desc = NCE_expr nexpr; ncexpr_ty = bty; ncexpr_clock = full_ck; ncexpr_loc = loc }
       )
 
 (* return the new env with the equation added *)
-and ceq_to_neq env node_name (CQ_eq (vars, expr)) =
+and ceq_to_neq env node_name (CQ_eq (vars, expr, resets_id)) =
   (* we know that pairs cannot appear anywhere in the tree, which would be very annoying *)
   (* in fact, an equation is either (x, y, ...) = pair(expr1, expr2), so we normalize x = expr1 and y, ... = expr2, ... ; patt = f(args), which we can normalize directly since the arguments are all identifiers; or x = expr which has a single type *)
   let _, vars_map, _, _, _, _ = env in
@@ -506,21 +509,21 @@ and ceq_to_neq env node_name (CQ_eq (vars, expr)) =
   let add_eq eq (node_map, vars_map, vars_list, tfbyf_map, nvars, eq_list) =
     (node_map, vars_map, vars_list, tfbyf_map, nvars, eq :: eq_list)
   in
-  (* let ck = match (expr.cexpr_clock, bty) with NEC_shape (NECK_ck ck, _), _ -> ck | _ -> . in *)
+  let resets = List.map mk_id_expr resets_id in
   match (vars.tnepatt_desc, expr.cexpr_desc, expr.cexpr_ty) with
   | TPNE_cons (x, nep), CE_pair (expr1, rest), NTY_pair (bty, _) ->
       (* we add an equation x = expr1 and recursively normalize nep = rest *)
-      let env, ncexpr1 = single_texpr_to_ncexpr env node_name bty expr1 in
-      let env = add_eq (NEQ_ce (x, ncexpr1)) env in
-      ceq_to_neq env node_name (CQ_eq (nep, rest))
+      let env, ncexpr1 = single_texpr_to_ncexpr env node_name bty resets expr1 in
+      let env = add_eq (NEQ_ce (x, ncexpr1, None)) env in
+      ceq_to_neq env node_name (CQ_eq (nep, rest, resets_id))
   | _, CE_app (CTYF_node cnode, args, cks), _ ->
       let node_map, vars_map, vars_list, tfbyf_map, nvars, eq_list = env in
       let node_map, nnode = get_nnode node_map cnode in
       let env = (node_map, vars_map, vars_list, tfbyf_map, nvars, eq_list) in
-      add_eq (NEQ_app (vars, nnode, mk_ids_nexprpatt args, cks)) env
+      add_eq (NEQ_app (vars, nnode, mk_ids_nexprpatt args, cks, resets)) env
   | TPNE_var x, _, NTY_bty bty ->
-      let env, ncexpr = single_texpr_to_ncexpr env node_name bty expr in
-      add_eq (NEQ_ce (x, ncexpr)) env
+      let env, ncexpr = single_texpr_to_ncexpr env node_name bty resets expr in
+      add_eq (NEQ_ce (x, ncexpr, None)) env (* no need to store the id here *)
   (* all other cases are impossible, but we need to help the type checker a bit *)
   (* e.g. we need to make it understand that primitives always return a single type *)
   (* the subtle art of minimizing the number of cases we need to check out! *)

@@ -740,13 +740,22 @@ let type_ppatt env patt =
       in
       handle idl
 
-let type_equation nodes env node_name n_locs equs eq =
-  let (Box_t_ne_patt patt) = type_ppatt env eq.peq_patt in
-  let env, n_locs, n_equs, Box_t_expr expr =
-    type_expr nodes env node_name n_locs equs eq.peq_expr
-  in
-  let Refl = eq_nety_err expr.texpr_ty patt.tnepatt_type patt.tnepatt_loc "equation" in
-  (env, n_locs, TQ_eq (patt, expr) :: n_equs)
+let rec type_equation nodes env node_name n_locs equs = function
+  | PEQ_eq (patt, expr) ->
+      let (Box_t_ne_patt patt) = type_ppatt env patt in
+      let env, n_locs, equs, Box_t_expr expr = type_expr nodes env node_name n_locs equs expr in
+      let Refl = eq_nety_err expr.texpr_ty patt.tnepatt_type patt.tnepatt_loc "equation" in
+      (env, n_locs, TQ_eq (patt, expr) :: equs)
+  | PEQ_reset (eq_list, cond) ->
+      let env, n_locs, n_equs =
+        List.fold_right
+          (fun eq (env, n_locs, n_equs) -> type_equation nodes env node_name n_locs n_equs eq)
+          eq_list (env, n_locs, [])
+      in
+      let env, n_locs, equs, Box_t_expr cond = type_expr nodes env node_name n_locs equs cond in
+      let Refl = eq_nety_err cond.texpr_ty (NTY_bty BTY_bool) cond.texpr_loc "reset condition" in
+      (env, n_locs, TQ_reset (n_equs, cond) :: equs)
+  | _ -> .
 
 let build_var env loc node_name name pty =
   let (Box_bty bty) = bty_of_pty pty in
@@ -792,9 +801,12 @@ let check_outputs loc equs temp output =
     match p.tpatt_desc with TP_unit -> set | TP_patt nep -> extract_ne_patt set nep.tnepatt_desc
   in
   let vars = extract_ne_patt (extract_patt S.empty temp) output.tnepatt_desc in
-  let defined =
-    List.fold_left (fun set (TQ_eq (nep, _)) -> extract_ne_patt set nep.tnepatt_desc) S.empty equs
+  let rec add_defined set = function
+    | TQ_eq (nep, _) -> extract_ne_patt set nep.tnepatt_desc
+    | TQ_reset (eq_list, _) -> List.fold_left add_defined set eq_list
   in
+  let defined = List.fold_left add_defined S.empty equs in
+  (* List.fold_left (fun set (TQ_eq (nep, _)) -> extract_ne_patt set nep.tnepatt_desc) S.empty equs *)
   let not_defined = S.diff vars defined in
   if not (S.is_empty not_defined) then error loc (UndefinedVars (S.elements not_defined))
 

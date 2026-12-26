@@ -23,6 +23,7 @@
 %token END
 %token EOF
 %token EQUAL
+%token EVERY
 %token FBY
 %token NEQ
 %token REAL
@@ -43,6 +44,7 @@
 %token PLUS
 %token PLUS_F
 %token PRE
+%token RESET
 %token RETURNS
 %token RPAREN
 %token SEMICOL
@@ -165,7 +167,9 @@ eq_list:
 
 eq:
 | pattern EQUAL expr SEMICOL
-    { { peq_patt = $1; peq_expr = $3; } }
+    {PEQ_eq ($1, $3)}
+| RESET eq_list EVERY expr SEMICOL
+	{PEQ_reset ($2, $4)}
 ;
 
 pattern:

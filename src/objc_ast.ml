@@ -27,14 +27,12 @@ type _ oc_expr =
 and boxed_oc_expr = Box_oc_expr : 'a oc_expr -> boxed_oc_expr
 
 and oc_stmt =
-  | OCS_assign :
-      'a typed_var * 'a oc_expr
-      -> oc_stmt (* assignment of a local or state variable x *)
+  | OCS_assign : 'a typed_var * 'a oc_expr -> oc_stmt (* assignment of a local or state variable *)
   | OCS_reset : ('a, 'b) oc_node_inst -> oc_stmt (* o.reset() *)
   | OCS_step :
       'b t_ne_patt * ('a, 'b) oc_node_inst * 'a oc_expr_patt * clock list
       -> oc_stmt (* (x_1, ..., x_k) = o.step(e_1, ..., e_l, ck_1, ..., ck_m) *)
-  | OCS_case of bool typed_var * oc_stmt list * oc_stmt list (* if (x) {s_1} else {s_2} *)
+  | OCS_case of bool oc_expr * oc_stmt list * oc_stmt list (* if (x) {s_1} else {s_2} *)
 
 and 'a oc_ne_expr_patt =
   | OCEXPNEP_exp : 'a oc_expr -> 'a oc_ne_expr_patt

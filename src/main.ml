@@ -132,8 +132,6 @@ let () =
     end;
     if !exp_only then exit 0;
 
-    let _ = Norm_ast_printer.print_unop in
-
     let nt = Norm.norm_file ct in
     if !verbose then begin
       Format.printf "/**************************************/@.";
@@ -150,8 +148,8 @@ let () =
       Format.printf "/**************************************/@.";
       Norm_ast_printer.print_nnode_list_std sched_nt
     end;
-    if !sched_only then exit 0;
 
+    if !sched_only then exit 0;
     let simpl_nt =
       if !no_simpl then sched_nt else List.map Simpl_dataflow.simpl_dataflow_boxed sched_nt
     in
@@ -220,7 +218,6 @@ let () =
       printf "\nALL TESTS OK\n" (* if not, an exception is thrown *)
     end;
 
-    (* TODO :o *)
     exit 0
   with
   | Lexical_error s ->
@@ -251,10 +248,10 @@ let () =
       Asttypes.report_loc l;
       eprintf "%a\n@." Scheduling.report e;
       exit 1
-  (* | Simpl_dataflow.Error (l, e) ->
+  | Simpl_dataflow.Error (l, e) ->
       Asttypes.report_loc l;
       eprintf "%a\n@." Simpl_dataflow.report e;
-      exit 1 *)
+      exit 1
   | Schedule_fby.Error (l, e) ->
       Asttypes.report_loc l;
       eprintf "%a\n@." Schedule_fby.report e;

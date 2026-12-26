@@ -44,7 +44,7 @@ and 'a c_expr = {
 }
 
 and boxed_c_expr = Box_c_expr : 'a c_expr -> boxed_c_expr
-and c_equation = CQ_eq : 'a t_ne_patt * 'a c_expr -> c_equation
+and c_equation = CQ_eq : 'a t_ne_patt * 'a c_expr * bool typed_var list -> c_equation
 
 and (_, _) c_fun_desc =
   (* contains the type & clocks of the input, output and temp as well as the number of abstract clock variables (applicable for nodes and prims) *)

@@ -79,10 +79,16 @@ and 'a n_expr_patt =
   | NEXPP_patt : 'a n_ne_expr_patt -> 'a n_expr_patt
 
 type n_eq =
-  | NEQ_ce : 'a typed_var * 'a n_cexpr -> n_eq (* x = ce *)
-  | NEQ_fby : 'a typed_var * 'a const * 'a n_expr -> n_eq (* x = c fby e *)
-  | NEQ_app : 'b t_ne_patt * ('a, 'b) n_node * 'a n_expr_patt * clock list -> n_eq
-(* x+ = f(e+), along with the instantiated clocks corresponding to the function signature *)
+  | NEQ_ce :
+      'a typed_var * 'a n_cexpr * (bool n_expr list * 'a const) Option.t
+      -> n_eq (* x = ce, reset with v every ... (the reset is only used after fby scheduling) *)
+  | NEQ_fby :
+      'a typed_var * 'a const * 'a n_expr * bool n_expr list
+      -> n_eq (* x = c fby e reset every ... (after fby scheduling, resets should be empty) *)
+  | NEQ_app :
+      'b t_ne_patt * ('a, 'b) n_node * 'a n_expr_patt * clock list * bool n_expr list
+      -> n_eq
+(* x+ = f(e+), along with the instantiated clocks corresponding to the function signature and the reset conditions *)
 
 and ('a, 'b) n_node = {
   nn_name : Ident.t;

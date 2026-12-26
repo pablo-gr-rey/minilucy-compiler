@@ -26,8 +26,10 @@ type _ var_def =
   | Def_ident : 'a typed_var -> 'a var_def
   | Def_expr : 'a n_expr -> 'a var_def
   | Def_cexpr : 'a n_cexpr -> 'a var_def (* only a merge *)
-  | Def_fby : 'a const * 'a n_expr -> 'a var_def
-  | Def_app : 'b bty * ('a, 'b) n_node * 'a n_expr_patt * clock list -> 'b var_def
+  | Def_fby : 'a const * 'a n_expr * bool n_expr list -> 'a var_def
+  | Def_app :
+      'b bty * ('a, 'b) n_node * 'a n_expr_patt * clock list * bool n_expr list
+      -> 'b var_def
   | Def_patt_app : 'a var_def (* (x, y) = f(...): we cannot replace the variable *)
 
 and boxed_var_def = Box_var_def : 'a var_def -> boxed_var_def
@@ -140,30 +142,33 @@ let find_rep : type a. location -> a typed_var -> boxed_var_def VMap.t -> a var_
   | Some (Box_var_def (Def_cexpr ce)) ->
       let Refl = eq_bty_err bty ce.ncexpr_ty loc "find_rep with ncexpr" in
       Some (Def_cexpr ce)
-  | Some (Box_var_def (Def_fby (cst, e))) ->
+  | Some (Box_var_def (Def_fby (cst, e, resets))) ->
       let Refl = eq_bty_err bty e.nexpr_ty loc "find_rep with fby" in
-      Some (Def_fby (cst, e))
-  | Some (Box_var_def (Def_app (bty', f, args, cks))) ->
+      Some (Def_fby (cst, e, resets))
+  | Some (Box_var_def (Def_app (bty', f, args, cks, resets))) ->
       let Refl = eq_bty_err bty bty' loc "find_rep with app" in
-      Some (Def_app (bty', f, args, cks))
+      Some (Def_app (bty', f, args, cks, resets))
 
 (* step 1: construct the definition of each local & output variable *)
-let rec build_def_eq def_map eq =
+let build_def_eq def_map eq =
   let mk x desc def_map = VMap.add x (Box_var_def desc) def_map in
   match eq with
-  | NEQ_ce ((x, _), { ncexpr_desc = NCE_expr { nexpr_desc = NE_ident var; _ }; ncexpr_loc = loc; _ })
-    ->
+  | NEQ_ce
+      ( (x, _),
+        { ncexpr_desc = NCE_expr { nexpr_desc = NE_ident var; _ }; ncexpr_loc = loc; _ },
+        None ) ->
       (* here, we have to be careful, because if we have e.g. a = . fby . and b = a, b should be defined as a fby (i.e. the def of a) and not just an ident *)
       begin match find_rep loc var def_map with
       | None -> mk x (Def_ident var) def_map
       | Some def -> mk x def def_map
       end
-  | NEQ_ce ((x, _), { ncexpr_desc = NCE_expr e; _ }) -> mk x (Def_expr e) def_map
-  | NEQ_ce ((x, _), nce) -> mk x (Def_cexpr nce) def_map
-  | NEQ_fby ((x, _), c, e) -> mk x (Def_fby (c, e)) def_map
-  | NEQ_app ({ tnepatt_desc = TPNE_var (x, bty); _ }, f, args, cks) ->
-      mk x (Def_app (bty, f, args, cks)) def_map
-  | NEQ_app (nep, _, _, _) ->
+  | NEQ_ce ((x, _), { ncexpr_desc = NCE_expr e; _ }, None) -> mk x (Def_expr e) def_map
+  | NEQ_ce ((x, _), nce, None) -> mk x (Def_cexpr nce) def_map
+  | NEQ_ce (_, ce, Some _) -> error_ ce.ncexpr_loc "found a NEQ_ce with non-None reset"
+  | NEQ_fby ((x, _), c, e, resets) -> mk x (Def_fby (c, e, resets)) def_map
+  | NEQ_app ({ tnepatt_desc = TPNE_var (x, bty); _ }, f, args, cks, resets) ->
+      mk x (Def_app (bty, f, args, cks, resets)) def_map
+  | NEQ_app (nep, _, _, _, _) ->
       fold_tnepatt (fun def_map (Box_typed_var (x, _)) -> mk x Def_patt_app def_map) def_map nep
 
 (* step 2: examine the usage of each variable *)
@@ -219,12 +224,16 @@ let rec build_use_ncexpr : type a. (var_use * int) VMap.t -> a n_cexpr -> (var_u
       build_use_ncexpr (build_use_ncexpr (add_use x Use_ident use_map) nce1) nce2
 
 let build_use_eq use_map = function
-  | NEQ_ce (_, { ncexpr_desc = NCE_expr { nexpr_desc = NE_ident (x, _); _ }; _ }) ->
+  | NEQ_ce (_, { ncexpr_desc = NCE_expr { nexpr_desc = NE_ident (x, _); _ }; _ }, None) ->
       add_use x Use_eq use_map
-  | NEQ_ce (_, nce) -> build_use_ncexpr use_map nce
-  | NEQ_fby (_, _, ne) -> build_use_nexpr use_map ne
-  | NEQ_app (_, _, patt, _) ->
-      fold_exprpatt (fun use_map (Box_n_expr e) -> build_use_nexpr use_map e) use_map patt
+  | NEQ_ce (_, nce, None) -> build_use_ncexpr use_map nce
+  | NEQ_ce (_, ce, Some _) -> error_ ce.ncexpr_loc "found a NEQ_ce with non-None reset"
+  | NEQ_fby (_, _, ne, resets) -> List.fold_left build_use_nexpr (build_use_nexpr use_map ne) resets
+  | NEQ_app (_, _, patt, _, resets) ->
+      let use_map =
+        fold_exprpatt (fun use_map (Box_n_expr e) -> build_use_nexpr use_map e) use_map patt
+      in
+      List.fold_left build_use_nexpr use_map resets
 
 (* step 3: for each local variable satsifying the condition, add its replacement *)
 let add_replace loc def_map use_map replace_map (Box_typed_var ((x, _) as var)) =
@@ -240,9 +249,9 @@ let add_replace loc def_map use_map replace_map (Box_typed_var ((x, _) as var)) 
 
 (* step 4: remove all equations defining a replaced local variable *)
 let should_keep_eq replace_map = function
-  | NEQ_ce ((x, _), _)
-  | NEQ_fby ((x, _), _, _)
-  | NEQ_app ({ tnepatt_desc = TPNE_var (x, _); _ }, _, _, _) ->
+  | NEQ_ce ((x, _), _, _)
+  | NEQ_fby ((x, _), _, _, _)
+  | NEQ_app ({ tnepatt_desc = TPNE_var (x, _); _ }, _, _, _, _) ->
       not (VMap.mem x replace_map)
   | _ -> true (* always keep function calls with multiple return variable *)
 
@@ -294,7 +303,7 @@ and eq_of_rep : type a.
  fun loc y replace_map ck x ->
   (* original equation: x = y *)
   let bty = snd x in
-  let mk_cexpr cexpr = NEQ_ce (x, cexpr) in
+  let mk_cexpr cexpr = NEQ_ce (x, cexpr, None) in
   let mk_expr expr =
     mk_cexpr { ncexpr_desc = NCE_expr expr; ncexpr_ty = bty; ncexpr_loc = loc; ncexpr_clock = ck }
   in
@@ -306,10 +315,10 @@ and eq_of_rep : type a.
   | Some (Def_ident x) -> mk_var x
   | Some (Def_expr expr) -> mk_expr (replace_use_nexpr replace_map expr)
   | Some (Def_cexpr cexpr) -> mk_cexpr (replace_use_ncexpr replace_map cexpr)
-  | Some (Def_fby (c, e)) -> NEQ_fby (x, c, replace_use_nexpr replace_map e)
-  | Some (Def_app (_, f, args, cks)) ->
+  | Some (Def_fby (c, e, resets)) -> NEQ_fby (x, c, replace_use_nexpr replace_map e, resets)
+  | Some (Def_app (_, f, args, cks, resets)) ->
       let nep = { tnepatt_desc = TPNE_var x; tnepatt_type = NTY_bty bty; tnepatt_loc = loc } in
-      NEQ_app (nep, f, args, cks)
+      NEQ_app (nep, f, args, cks, resets)
   | Some def -> error loc (IncoherentReplace (fst x, "eq", Box_var_def def))
 
 and replace_use_clock loc replace_map = function
@@ -379,11 +388,15 @@ let replace_use_eq replace_map = function
           ncexpr_loc = loc;
           ncexpr_clock = ck;
           _;
-        } ) ->
+        },
+        None ) ->
       eq_of_rep loc y replace_map ck x
-  | NEQ_ce (x, nce) -> NEQ_ce (x, replace_use_ncexpr replace_map nce)
-  | NEQ_fby (x, c, ne) -> NEQ_fby (x, c, replace_use_nexpr replace_map ne)
-  | NEQ_app (vars, f, args, cks) ->
+  | NEQ_ce (x, nce, None) -> NEQ_ce (x, replace_use_ncexpr replace_map nce, None)
+  | NEQ_ce (_, ce, Some _) -> error_ ce.ncexpr_loc "found a NEQ_ce with non-None reset"
+  | NEQ_fby (x, c, ne, resets) ->
+      NEQ_fby
+        (x, c, replace_use_nexpr replace_map ne, List.map (replace_use_nexpr replace_map) resets)
+  | NEQ_app (vars, f, args, cks, resets) ->
       let rec map_nepatt : type a. a n_ne_expr_patt -> a n_ne_expr_patt = function
         | NEXPNEP_exp e -> NEXPNEP_exp (replace_use_nexpr replace_map e)
         | NEXPNEP_patt (e, nep) -> NEXPNEP_patt (replace_use_nexpr replace_map e, map_nepatt nep)
@@ -392,7 +405,12 @@ let replace_use_eq replace_map = function
         | NEXPP_unit -> NEXPP_unit
         | NEXPP_patt nep -> NEXPP_patt (map_nepatt nep)
       in
-      NEQ_app (vars, f, map_patt args, List.map (replace_use_clock vars.tnepatt_loc replace_map) cks)
+      NEQ_app
+        ( vars,
+          f,
+          map_patt args,
+          List.map (replace_use_clock vars.tnepatt_loc replace_map) cks,
+          List.map (replace_use_nexpr replace_map) resets )
 
 let simpl_dataflow node =
   let loc = node.nn_loc in

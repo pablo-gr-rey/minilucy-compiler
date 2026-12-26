@@ -19,8 +19,12 @@ let rec print_eexpr : type a. formatter -> a e_expr -> unit =
   | EE_app (ETYF_prim p, patt) ->
       fprintf fmt "%s@[(%a)@]" (prim_name p) (print_patt false false) patt
 
-let print_eeq fmt (EQ_eq (patt, expr)) =
-  fprintf fmt "@[%a@] = @[%a@];" (print_ne_patt false) patt print_eexpr expr
+let print_eeq fmt (EQ_eq (patt, expr, resets)) =
+  fprintf fmt "@[%a@] = @[%a@];" (print_ne_patt false) patt print_eexpr expr;
+  if resets <> [] then
+    fprintf fmt "    reset every %a"
+      (print_list (fun fmt (id, _) -> fprintf fmt "%a" Ident.print_full id) ", ")
+      resets
 
 let print_enode : type a b. formatter -> (a, b) e_node -> unit =
  fun fmt nd ->

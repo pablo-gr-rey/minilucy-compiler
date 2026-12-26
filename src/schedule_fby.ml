@@ -2,6 +2,7 @@
 (* we replace x = a fby v by x = x' and x' = a fby v to make scheduling possible. otherwise, for example, x = 0 fby y and y = 0 fby x is well-defined but not schedulable *)
 (* at the end of this pass, we have the guarantee that equations x = v fby a are scheduled after all reads of x, and that equations x+ = e+ are scheduled before all reads of x *)
 (* as long as the equations are statically schedulable (which is ensured by the schedule pass) and we duplicate fbys, this is possible *)
+(* the resets should be placed on the x = x' [reset with v every ...] instead of the fby in this step! *)
 
 (* TODO: add a verification pass to ensure the read property *)
 (* TODO: remove unnecessary duplication *)
@@ -58,7 +59,7 @@ let copy_var node_name (vars_map, vars_patt) var =
 let duplicate_fby node_name (vars_map, vars_patt) eqs =
   let aux eq ((vars_map, vars_patt), eq_list) =
     match eq with
-    | NEQ_fby (x, c, ne) ->
+    | NEQ_fby (x, c, ne, resets) ->
         (* that's a lot of words just to say x = x'; x' = v fby ne... *)
         let (vars_map, vars_patt), x' = copy_var node_name (vars_map, vars_patt) x in
         let bty = snd x in
@@ -79,7 +80,8 @@ let duplicate_fby node_name (vars_map, vars_patt) eqs =
             ncexpr_clock = ne.nexpr_clock;
           }
         in
-        ((vars_map, vars_patt), NEQ_ce (x, x'_nce) :: NEQ_fby (x', c, ne) :: eq_list)
+        ( (vars_map, vars_patt),
+          NEQ_ce (x, x'_nce, Some (resets, c)) :: NEQ_fby (x', c, ne, []) :: eq_list )
     | eq -> ((vars_map, vars_patt), eq :: eq_list)
   in
   List.fold_right aux eqs ((vars_map, vars_patt), [])
@@ -140,10 +142,17 @@ and iter_neepatt : type a. (Ident.t -> unit) -> a n_ne_expr_patt -> unit =
       iter_neepatt f nep
 
 and iter_reads_eq f = function
-  | NEQ_ce (_, nce) -> iter_reads_nce f nce
-  | NEQ_fby (_, _, ne) -> iter_reads_ne f ne
-  | NEQ_app (_, _, NEXPP_unit, _) -> ()
-  | NEQ_app (_, _, NEXPP_patt nexpp, _) -> iter_neepatt f nexpp
+  | NEQ_ce (_, nce, None) -> iter_reads_nce f nce
+  | NEQ_ce (_, nce, Some (resets, _)) ->
+      iter_reads_nce f nce;
+      List.iter (iter_reads_ne f) resets
+  | NEQ_fby (_, _, ne, resets) ->
+      iter_reads_ne f ne;
+      List.iter (iter_reads_ne f) resets
+  | NEQ_app (_, _, NEXPP_unit, _, resets) -> List.iter (iter_reads_ne f) resets
+  | NEQ_app (_, _, NEXPP_patt nexpp, _, resets) ->
+      iter_neepatt f nexpp;
+      List.iter (iter_reads_ne f) resets
 
 let build_reads equs =
   (* returns a map from variable to sets of int (representing equations), where reads(x) is the set of equations which read the value of x *)
@@ -191,13 +200,13 @@ let schedule_equs loc node_name vars_map equs_l =
 
   (* we need edges reads(x) -> x = v fby a and edges x+ = e+ -> reads(x+) *)
   let handle_eq i = function
-    | NEQ_ce ((x, _), _) ->
+    | NEQ_ce ((x, _), _, _) ->
         (* x = e: we must add edges from eq to reads(x) *)
         iter_reads (fun j -> Graph.add_edge i j graph) x
-    | NEQ_fby ((x, _), _, _) ->
+    | NEQ_fby ((x, _), _, _, _) ->
         (* x = v fby a: we must add edges from reads(x) to eq *)
         iter_reads (fun j -> Graph.add_edge j i graph) x
-    | NEQ_app (patt, _, _, _) ->
+    | NEQ_app (patt, _, _, _, _) ->
         (* x+ = f(e+): we must add edges from eq to all reads(x_i) *)
         iter_patt (fun x -> iter_reads (fun j -> Graph.add_edge i j graph) x) patt
   in

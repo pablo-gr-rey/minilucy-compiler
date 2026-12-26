@@ -51,7 +51,8 @@ and p_expr_desc =
 type p_patt = { ppatt_desc : p_patt_desc; ppatt_loc : location }
 and p_patt_desc = PP_ident of ident | PP_tuple of ident list
 
-type p_equation = { peq_patt : p_patt; peq_expr : p_expr }
+type p_equation = PEQ_eq of p_patt * p_expr | PEQ_reset of p_equation list * p_expr
+(* { peq_patt : p_patt; peq_expr : p_expr } *)
 
 type p_node = {
   pn_name : ident;

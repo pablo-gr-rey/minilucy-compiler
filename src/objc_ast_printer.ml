@@ -55,12 +55,12 @@ and print_ocstmt vars_type abs_clocks fmt = function
         Ident.print_full inst (print_ocexpp vars_type) args
         (print_list (print_c_clock abs_clocks) ", ")
         cks
-  | OCS_case (var, stmtT, stmtF) ->
+  | OCS_case (expr, stmtT, stmtF) ->
       let print_else fmt () =
         if stmtF <> [] then
           fprintf fmt "@;else {@;@[<v 2>  %a@]@;}" (print_slist vars_type abs_clocks) stmtF
       in
-      fprintf fmt "@[<v>if (%a) {@;@[<v 2>  %a@]@;}%a@]" (print_var vars_type) var
+      fprintf fmt "@[<v>if (%a) {@;@[<v 2>  %a@]@;}%a@]" (print_ocexpr vars_type) expr
         (print_slist vars_type abs_clocks)
         stmtT print_else ()
 

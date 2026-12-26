@@ -17,7 +17,11 @@ and (_, _) e_typed_func =
 
 and 'a e_expr = { eexpr_desc : 'a e_expr_desc; eexpr_ty : 'a nety; eexpr_loc : location }
 and boxed_e_expr = Box_e_expr : 'a e_expr -> boxed_e_expr
-and e_equation = EQ_eq : 'a t_ne_patt * 'a e_expr -> e_equation
+
+and e_equation =
+  | EQ_eq :
+      'a t_ne_patt * 'a e_expr * bool typed_var list
+      -> e_equation (* the nested reset conditions are moved to every equation *)
 
 and ('a, 'b) e_node = {
   en_name : Ident.t;

@@ -10,6 +10,7 @@ type error =
   | InvalidClockIndex of int
   | InvalidClockArgType of (Ident.t * Ident.t)
   | NonStateFby of Ident.t
+  | FbyWithReset
   | ObjcError of string
 
 exception Error of location * error
@@ -30,16 +31,18 @@ let report fmt = function
         "internal error in objc: variable %a is on the left side of an FBY equation, but is not a \
          state variable"
         Ident.print_full id
+  | FbyWithReset ->
+      fprintf fmt "internal error in objc: found a NEQ_fby with a non-empty reset list"
   | ObjcError s -> fprintf fmt "%s" s
 
 let find_var loc vars_type id =
   match VMap.find_opt id vars_type with None -> error loc (UnknownVar id) | Some s -> s
 
-let rec control ctx ck instr =
+let rec control loc ctx ck instr =
   match ck with
-  | CK_var abs_ck -> OCS_case (ctx.occ_abs_clocks.(abs_ck), [ instr ], [])
-  | CK_on (ck', true, v) -> control ctx ck' (OCS_case (v, [ instr ], []))
-  | CK_on (ck', false, v) -> control ctx ck' (OCS_case (v, [], [ instr ]))
+  | CK_var abs_ck -> OCS_case (OCE_var ctx.occ_abs_clocks.(abs_ck), [ instr ], [])
+  | CK_on (ck', true, v) -> control loc ctx ck' (OCS_case (OCE_var v, [ instr ], []))
+  | CK_on (ck', false, v) -> control loc ctx ck' (OCS_case (OCE_var v, [], [ instr ]))
 
 let rec translate_expr : type a. oc_context -> a n_expr -> a oc_expr =
  fun ctx ne ->
@@ -60,11 +63,23 @@ let rec translate_expr : type a. oc_context -> a n_expr -> a oc_expr =
       and oce2 = translate_expr ctx ne2 in
       OCE_if (oce_cond, oce1, oce2)
 
-let rec translate_assign ctx x nce =
+let rec translate_assign ctx x nce resets =
   match nce.ncexpr_desc with
-  | NCE_expr ne -> OCS_assign (x, translate_expr ctx ne)
+  | NCE_expr ne ->
+      begin match resets with
+      | None | Some ([], _) -> OCS_assign (x, translate_expr ctx ne)
+      | Some (e0 :: exprs, v) ->
+          let full_expr =
+            List.fold_left
+              (fun full_expr e -> OCE_binop (Binop_and, full_expr, translate_expr ctx e))
+              (translate_expr ctx e0) exprs
+          in
+          OCS_case
+            (full_expr, [ OCS_assign (x, OCE_const v) ], [ OCS_assign (x, translate_expr ctx ne) ])
+      end
   | NCE_merge (var, nceT, nceF) ->
-      OCS_case (var, [ translate_assign ctx x nceT ], [ translate_assign ctx x nceF ])
+      OCS_case
+        (OCE_var var, [ translate_assign ctx x nceT resets ], [ translate_assign ctx x nceF resets ])
 
 let rec translate_ne_patt : type a. oc_context -> a n_ne_expr_patt -> a oc_ne_expr_patt =
  fun ctx nep ->
@@ -78,10 +93,14 @@ let translate_patt : type a. oc_context -> a n_expr_patt -> a oc_expr_patt =
 
 let translate_eq eq ctx =
   match eq with
-  | NEQ_ce (x, nce) ->
+  | NEQ_ce (x, nce, resets) ->
       let ck = match (nce.ncexpr_clock, snd x) with NEC_shape (NECK_ck ck, _), _ -> ck | _ -> . in
-      { ctx with occ_stmts = control ctx ck (translate_assign ctx x nce) :: ctx.occ_stmts }
-  | NEQ_fby (x, c, ne) ->
+      {
+        ctx with
+        occ_stmts =
+          control nce.ncexpr_loc ctx ck (translate_assign ctx x nce resets) :: ctx.occ_stmts;
+      }
+  | NEQ_fby (x, c, ne, []) ->
       (* replace x (which should be a local variable) by a state variable, and add it to the memory *)
       let id, _ = x in
       let loc = ne.nexpr_loc in
@@ -93,18 +112,38 @@ let translate_eq eq ctx =
         occ_mem = TVSet.add (Box_typed_var x) ctx.occ_mem;
         occ_init = OCS_assign (x, OCE_const c) :: ctx.occ_init;
         occ_vars = TVSet.remove (Box_typed_var x) ctx.occ_vars;
-        occ_stmts = control ctx ck (OCS_assign (x, translate_expr ctx ne)) :: ctx.occ_stmts;
+        occ_stmts =
+          control ne.nexpr_loc ctx ck (OCS_assign (x, translate_expr ctx ne)) :: ctx.occ_stmts;
         occ_vars_type = VMap.update id update ctx.occ_vars_type;
       }
-  | NEQ_app (patt, f, args, insts_ck) ->
+  | NEQ_fby (_, _, ne, _) -> error ne.nexpr_loc FbyWithReset
+  | NEQ_app (patt, f, args, insts_ck, resets) ->
       let oce_args = translate_patt ctx args in
       let o = (Ident.make_obj f.nn_name.name ctx.occ_node_name, f) in
+      let full_stmts =
+        match resets with
+        | [] -> OCS_step (patt, o, oce_args, insts_ck) :: ctx.occ_stmts
+        | e0 :: exprs ->
+            let reset_expr =
+              List.fold_left
+                (fun full_expr e -> OCE_binop (Binop_and, full_expr, translate_expr ctx e))
+                (translate_expr ctx e0) exprs
+            in
+            (* all resets *)
+
+            let ck =
+              match (e0.nexpr_clock, e0.nexpr_ty) with NEC_shape (NECK_ck ck, _), _ -> ck | _ -> .
+            in
+            control e0.nexpr_loc ctx ck (OCS_case (reset_expr, [ OCS_reset o ], []))
+            :: OCS_step (patt, o, oce_args, insts_ck)
+            :: ctx.occ_stmts
+      in
       (* TODO: to include less IF's, if the function has only one clock argument, we could move it to base and here control the step call on this clock instead *)
       {
         ctx with
         occ_init = OCS_reset o :: ctx.occ_init;
         occ_insts = Box_oc_node_inst o :: ctx.occ_insts;
-        occ_stmts = OCS_step (patt, o, oce_args, insts_ck) :: ctx.occ_stmts;
+        occ_stmts = full_stmts;
       }
 
 let rec join_stmt = function

@@ -129,7 +129,9 @@ and 'a t_patt = { tpatt_desc : 'a t_patt_desc; tpatt_type : 'a ty; tpatt_loc : l
 and boxed_t_patt = Box_t_patt : 'a t_patt -> boxed_t_patt
 
 (* we box equations types as existentials; equations should use non-empty patterns *)
-and t_equation = TQ_eq : 'a t_ne_patt * 'a t_expr -> t_equation
+and t_equation =
+  | TQ_eq : 'a t_ne_patt * 'a t_expr -> t_equation
+  | TQ_reset : t_equation list * bool t_expr -> t_equation
 
 (* for a node, we know the input and output types, but the local vars are stored as existential! *)
 (* thanks to our little non-empty trick, we can also ensure that all nodes have at least one output, but input and temps can be empty *)

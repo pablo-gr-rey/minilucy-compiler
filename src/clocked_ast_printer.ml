@@ -58,8 +58,12 @@ let rec print_c_ne_patt : type a. formatter -> a c_ne_patt -> unit =
 let print_c_patt : type a. formatter -> a c_patt -> unit =
  fun fmt patt -> match patt.cpatt_desc with CP_patt p -> print_c_ne_patt fmt p | CP_unit -> ()
 
-let print_ceq fmt (CQ_eq (patt, expr)) =
+let print_ceq fmt (CQ_eq (patt, expr, resets)) =
   fprintf fmt "@[%a@] = @[%a@];" (print_ne_patt false) patt print_cexpr expr;
+  if resets <> [] then
+    fprintf fmt "    reset every %a"
+      (print_list (fun fmt (id, _) -> fprintf fmt "%a" Ident.print_full id) ", ")
+      resets;
   let (NEC_shape (nec, _)) = expr.cexpr_clock in
   fprintf fmt "\t[%a]" print_neclocks nec
 
