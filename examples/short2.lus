@@ -6,13 +6,31 @@
 
 -- node copy(a, b: int) returns (x, y: int);
 -- let
---    x = b;
---    y = a;
+--    x = a;
+--    y = b;
 -- tel;
+
+-- node sum(a, b: int) returns (c: int);
+-- let
+--    c = a + b;
+-- tel;
+
+-- node main(a, b: int; tick: bool) returns (c: int);
+-- let
+--    c = merge tick (true -> sum(a when tick, b when tick)) (false -> 1);
+-- tel;
+
+node unused_cks(x: int) returns (y: int);
+var c: bool;
+let
+   c = true;
+   y = x + 1;
+tel;
 
 -- node test_clock(a: int; c: bool) returns (x, y: int);
 -- let
---    (x, y) = copy(a when not c, a when c);
+--    -- (x, y) = copy(a when not c, a when c);    -- heptc refuses this
+--    (x, y) = copy(a when c, a when c);
 -- tel;
 
 -- node bli() returns (b: bool);
@@ -23,7 +41,27 @@
 
 -- node tt(a: int) returns (b: int);
 -- let
---    b = a + a;
+--    b = ((a + 1) * (a + 2)) % a;
+-- tel;
+
+-- node test() returns (b: int);
+-- var a, x, y, z: int;
+-- let
+--    a = 1;
+--    x = a;
+--    y = x;
+--    z = y;
+--    b = tt(3);
+-- tel;
+
+-- node f(x: int) returns (y: int);
+-- let
+-- y = 1 ;
+-- tel;
+
+-- node g() returns (y: int);
+-- let 
+-- y = f(0) ;
 -- tel;
 
 -- node copy2(a, b: int) returns (x, y: int);
@@ -82,23 +120,23 @@
 --    b = a -> pre a;
 -- tel;
 
-node add(x: int) returns (z: int);
-let
-   z = (x + x) + x;
-tel;
+-- node add(x, y: int) returns (z: int);
+-- let
+--    z = (x + y) + x;
+-- tel;
 
-node min(x, y: int) returns (z: int);
-let
-   z = if x <= y then x else y;
-tel;
+-- node min(x, y: int) returns (z: int);
+-- let
+--    z = if x <= y then x else y;
+-- tel;
 
-node low(x, y: int) returns (l: int);
-let
-   l = x -> min(min(x, y), pre l);
-tel;
+-- node low(x, y: int) returns (l: int);
+-- let
+--    l = x -> min(min(x, y), pre l);
+-- tel;
 
-node main(x, y: int) returns (l: int);
-let
-   l = low(x, pre y);
-   -- l = pre x;
-tel;
+-- node main(x, y: int) returns (l: int);
+-- let
+--    -- l = low(x, pre y);      -- heptc considers this unitialized (I think wrongfully)
+--    l = low(x, y);
+-- tel;

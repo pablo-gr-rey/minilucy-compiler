@@ -47,6 +47,7 @@ module CKMap = Map.Make (struct
     | CK_on (_, true, _), CK_on (_, false, _) -> -1
     | CK_on (ck1', _, (v1, _)), CK_on (ck2', _, (v2, _)) ->
         if v1 = v2 then compare ck1' ck2' else if v1.id < v2.id then -1 else 1 *)
+  (* turns out Stdlib.compare manages just fine... *)
 
   let compare e1 e2 = Stdlib.compare e1 e2
 end)
@@ -152,13 +153,11 @@ let rec single_texpr_to_nexpr : type a.
     * a n_expr =
  fun env node_name bty resets expr ->
   let loc = expr.cexpr_loc in
-  let find_var ?n_env id =
-    (* if n_env = None then printf "find_var used with None\n" else printf "find_var used with env\n"; *)
-    let _, vars_map, _, _, _, _ = Option.value n_env ~default:env in
+  let find_var env id =
+    let _, vars_map, _, _, _, _ = env in
     match VMap.find_opt id vars_map with Some s -> s | None -> error loc (UnknownVar id)
   in
-  let mk ?n_env desc =
-    let env = Option.value n_env ~default:env in
+  let mk env desc =
     ( env,
       {
         nexpr_desc = desc;
@@ -170,12 +169,12 @@ let rec single_texpr_to_nexpr : type a.
   (* build a shape from a single ck*)
   let mk_ck bty ck = NEC_shape (NECK_ck ck, Shape_bty bty) in
   (* build a NE_ident expression from a given identifier *)
-  let mk_id_expr ?n_env (id, bty) =
-    let _, ck, _, _ = find_var ?n_env id in
+  let mk_id_expr env (id, bty) =
+    let _, ck, _, _ = find_var env id in
     { nexpr_desc = NE_ident (id, bty); nexpr_ty = bty; nexpr_clock = mk_ck bty ck; nexpr_loc = loc }
   in
-  let mk_id_cexpr ?n_env (id, bty) =
-    let _, ck, _, _ = find_var ?n_env id in
+  let mk_id_cexpr env (id, bty) =
+    let _, ck, _, _ = find_var env id in
     let e =
       {
         nexpr_desc = NE_ident (id, bty);
@@ -188,50 +187,46 @@ let rec single_texpr_to_nexpr : type a.
   in
   (* build a n_expr_patt from given identifiers (for function calls) *)
   let rec mk_ids_nexprnepatt : type a.
-      ?n_env:
-        boxed_n_node VMap.t
-        * (boxed_typed_var * clock * var_kind * int) VMap.t
-        * (boxed_typed_var * clock) list
-        * bool typed_var CKMap.t
-        * int
-        * n_eq list ->
+      boxed_n_node VMap.t
+      * (boxed_typed_var * clock * var_kind * int) VMap.t
+      * (boxed_typed_var * clock) list
+      * bool typed_var CKMap.t
+      * int
+      * n_eq list ->
       a t_ne_patt ->
       a n_ne_expr_patt =
-   fun ?n_env patt ->
+   fun env patt ->
     match patt.tnepatt_desc with
-    | TPNE_var var -> NEXPNEP_exp (mk_id_expr ?n_env var)
-    | TPNE_cons (var, nep) -> NEXPNEP_patt (mk_id_expr ?n_env var, mk_ids_nexprnepatt ?n_env nep)
+    | TPNE_var var -> NEXPNEP_exp (mk_id_expr env var)
+    | TPNE_cons (var, nep) -> NEXPNEP_patt (mk_id_expr env var, mk_ids_nexprnepatt env nep)
   in
   let mk_ids_nexprpatt : type a.
-      ?n_env:
-        boxed_n_node VMap.t
-        * (boxed_typed_var * clock * var_kind * int) VMap.t
-        * (boxed_typed_var * clock) list
-        * bool typed_var CKMap.t
-        * int
-        * n_eq list ->
+      boxed_n_node VMap.t
+      * (boxed_typed_var * clock * var_kind * int) VMap.t
+      * (boxed_typed_var * clock) list
+      * bool typed_var CKMap.t
+      * int
+      * n_eq list ->
       a t_patt ->
       a n_expr_patt =
-   fun ?n_env patt ->
+   fun env patt ->
     match patt.tpatt_desc with
     | TP_unit -> NEXPP_unit
-    | TP_patt nepatt -> NEXPP_patt (mk_ids_nexprnepatt ?n_env nepatt)
+    | TP_patt nepatt -> NEXPP_patt (mk_ids_nexprnepatt env nepatt)
   in
   (* build unop / binop / if with idents as arguments *)
-  let mk_unop ?n_env unop arg = mk ?n_env (NE_unop (unop, mk_id_expr ?n_env arg)) in
-  let mk_binop ?n_env binop arg1 arg2 =
-    mk ?n_env (NE_binop (binop, mk_id_expr ?n_env arg1, mk_id_expr ?n_env arg2))
+  let mk_unop env unop arg = mk env (NE_unop (unop, mk_id_expr env arg)) in
+  let mk_binop env binop arg1 arg2 =
+    mk env (NE_binop (binop, mk_id_expr env arg1, mk_id_expr env arg2))
   in
-  let mk_if ?n_env cond arg1 arg2 =
-    mk ?n_env (NE_if (mk_id_expr ?n_env cond, mk_id_expr ?n_env arg1, mk_id_expr ?n_env arg2))
+  let mk_if env cond arg1 arg2 =
+    mk env (NE_if (mk_id_expr env cond, mk_id_expr env arg1, mk_id_expr env arg2))
   in
   (* create a new var and add it to the environment *)
-  let add_var ?n_env bty ck =
+  let add_var env bty ck =
     let n_id = Ident.make_stream "tmp" node_name in
     let ty_v = Box_typed_var (n_id, bty) in
-    let node_map, vars_map, vars_list, tfbyf_map, nvars, eq_list =
-      Option.value n_env ~default:env
-    in
+    let node_map, vars_map, vars_list, tfbyf_map, nvars, eq_list = env in
     ( ( node_map,
         VMap.add n_id (ty_v, ck, Vlocal, nvars) vars_map,
         (ty_v, ck) :: vars_list,
@@ -250,7 +245,7 @@ let rec single_texpr_to_nexpr : type a.
     match CKMap.find_opt (ck, resets) tfbyf_map with
     | None ->
         let (node_map, vars_map, vars_list, tfbyf_map, nvars, eq_list), temp =
-          add_var BTY_bool ck
+          add_var env BTY_bool ck
         in
         let tfbyf_map = CKMap.add (ck, resets) temp tfbyf_map in
         let nexpr_false =
@@ -268,63 +263,63 @@ let rec single_texpr_to_nexpr : type a.
   in
   let ck = match (expr.cexpr_clock, bty) with NEC_shape (NECK_ck ck, _), _ -> ck | _ -> . in
   match expr.cexpr_desc with
-  | CE_const c -> mk (NE_const c)
-  | CE_ident v -> mk (NE_ident v)
+  | CE_const c -> mk env (NE_const c)
+  | CE_ident v -> mk env (NE_ident v)
   | CE_app (CTYF_prim cprim, args, _) ->
       begin match (cprim.cp_prim, args.tpatt_desc) with
-      | TYP_not, TP_patt { tnepatt_desc = TPNE_var v; _ } -> mk_unop Unop_not v
-      | TYP_neg, TP_patt { tnepatt_desc = TPNE_var v; _ } -> mk_unop Unop_neg v
-      | TYP_neg_f, TP_patt { tnepatt_desc = TPNE_var v; _ } -> mk_unop Unop_neg_f v
-      | TYP_int_of_real, TP_patt { tnepatt_desc = TPNE_var v; _ } -> mk_unop Unop_int_of_real v
-      | TYP_real_of_int, TP_patt { tnepatt_desc = TPNE_var v; _ } -> mk_unop Unop_real_of_int v
+      | TYP_not, TP_patt { tnepatt_desc = TPNE_var v; _ } -> mk_unop env Unop_not v
+      | TYP_neg, TP_patt { tnepatt_desc = TPNE_var v; _ } -> mk_unop env Unop_neg v
+      | TYP_neg_f, TP_patt { tnepatt_desc = TPNE_var v; _ } -> mk_unop env Unop_neg_f v
+      | TYP_int_of_real, TP_patt { tnepatt_desc = TPNE_var v; _ } -> mk_unop env Unop_int_of_real v
+      | TYP_real_of_int, TP_patt { tnepatt_desc = TPNE_var v; _ } -> mk_unop env Unop_real_of_int v
       | TYP_eq, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
-          mk_binop Binop_eq v1 v2
+          mk_binop env Binop_eq v1 v2
       | TYP_neq, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
-          mk_binop Binop_neq v1 v2
+          mk_binop env Binop_neq v1 v2
       | TYP_lt, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
-          mk_binop Binop_lt v1 v2
+          mk_binop env Binop_lt v1 v2
       | TYP_le, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
-          mk_binop Binop_le v1 v2
+          mk_binop env Binop_le v1 v2
       | TYP_gt, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
-          mk_binop Binop_gt v1 v2
+          mk_binop env Binop_gt v1 v2
       | TYP_ge, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
-          mk_binop Binop_ge v1 v2
+          mk_binop env Binop_ge v1 v2
       | TYP_lt_f, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
-          mk_binop Binop_lt_f v1 v2
+          mk_binop env Binop_lt_f v1 v2
       | TYP_le_f, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
-          mk_binop Binop_le_f v1 v2
+          mk_binop env Binop_le_f v1 v2
       | TYP_gt_f, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
-          mk_binop Binop_gt_f v1 v2
+          mk_binop env Binop_gt_f v1 v2
       | TYP_ge_f, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
-          mk_binop Binop_ge_f v1 v2
+          mk_binop env Binop_ge_f v1 v2
       | TYP_add, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
-          mk_binop Binop_add v1 v2
+          mk_binop env Binop_add v1 v2
       | TYP_sub, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
-          mk_binop Binop_sub v1 v2
+          mk_binop env Binop_sub v1 v2
       | TYP_mul, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
-          mk_binop Binop_mul v1 v2
+          mk_binop env Binop_mul v1 v2
       | TYP_div, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
-          mk_binop Binop_div v1 v2
+          mk_binop env Binop_div v1 v2
       | TYP_mod, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
-          mk_binop Binop_mod v1 v2
+          mk_binop env Binop_mod v1 v2
       | TYP_add_f, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ }
         ->
-          mk_binop Binop_add_f v1 v2
+          mk_binop env Binop_add_f v1 v2
       | TYP_sub_f, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ }
         ->
-          mk_binop Binop_sub_f v1 v2
+          mk_binop env Binop_sub_f v1 v2
       | TYP_mul_f, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ }
         ->
-          mk_binop Binop_mul_f v1 v2
+          mk_binop env Binop_mul_f v1 v2
       | TYP_div_f, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ }
         ->
-          mk_binop Binop_div_f v1 v2
+          mk_binop env Binop_div_f v1 v2
       | TYP_and, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
-          mk_binop Binop_and v1 v2
+          mk_binop env Binop_and v1 v2
       | TYP_or, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
-          mk_binop Binop_or v1 v2
+          mk_binop env Binop_or v1 v2
       | TYP_impl, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
-          mk_binop Binop_impl v1 v2
+          mk_binop env Binop_impl v1 v2
       | ( TYP_if,
           TP_patt
             {
@@ -333,29 +328,29 @@ let rec single_texpr_to_nexpr : type a.
                   (cond, { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ });
               _;
             } ) ->
-          mk_if cond v1 v2
+          mk_if env cond v1 v2
       | TYP_arrow, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ }
         ->
           (* a -> b is equivalent to var c = true fby false; if c then a else b *)
           let env, temp = mk_truefbyfalse env ck in
-          mk_if ~n_env:env temp v1 v2
+          mk_if env temp v1 v2
       | TYP_fby, TP_patt { tnepatt_desc = TPNE_cons (v1, { tnepatt_desc = TPNE_var v2; _ }); _ } ->
           (* v1 fby v2 is equivalent to if true fby false then v1 else nil fby v2 *)
           (* e.g. temp_cond = true fby false; temp_dum = nil fby v2; if temp_cond then v1 else temp_dum *)
           let env, temp_cond = mk_truefbyfalse env ck in
-          let env, temp_dum = add_var ~n_env:env bty ck in
-          let eq = NEQ_fby (temp_dum, make_nil bty, mk_id_expr ~n_env:env v2, resets) in
+          let env, temp_dum = add_var env bty ck in
+          let eq = NEQ_fby (temp_dum, make_nil bty, mk_id_expr env v2, resets) in
           let env = add_eq eq env in
-          mk_if ~n_env:env temp_cond v1 temp_dum
+          mk_if env temp_cond v1 temp_dum
       | TYP_pre _, TP_patt { tnepatt_desc = TPNE_var v; _ } ->
           (* pre v is equivalent to nil fby v *)
-          let env, temp = add_var bty ck in
-          let eq = NEQ_fby (temp, make_nil bty, mk_id_expr ~n_env:env v, resets) in
+          let env, temp = add_var env bty ck in
+          let eq = NEQ_fby (temp, make_nil bty, mk_id_expr env v, resets) in
           let env = add_eq eq env in
-          (env, mk_id_expr ~n_env:env temp)
+          (env, mk_id_expr env temp)
       | ( TYP_when (b, _),
           TP_patt { tnepatt_desc = TPNE_cons (e, { tnepatt_desc = TPNE_var var; _ }); _ } ) ->
-          mk (NE_when (mk_id_expr var, b, e))
+          mk env (NE_when (mk_id_expr env var, b, e))
       | ( TYP_merge,
           TP_patt
             {
@@ -367,11 +362,10 @@ let rec single_texpr_to_nexpr : type a.
               _;
             } ) ->
           (* since merge is an nce, we need to add a new var *)
-          let env, temp = add_var bty ck in
+          let env, temp = add_var env bty ck in
           let merge_expr =
             {
-              ncexpr_desc =
-                NCE_merge (v_cond, mk_id_cexpr ~n_env:env v_true, mk_id_cexpr ~n_env:env v_false);
+              ncexpr_desc = NCE_merge (v_cond, mk_id_cexpr env v_true, mk_id_cexpr env v_false);
               ncexpr_ty = bty;
               ncexpr_clock = mk_ck bty ck;
               ncexpr_loc = loc;
@@ -379,18 +373,18 @@ let rec single_texpr_to_nexpr : type a.
           in
           let neq = NEQ_ce (temp, merge_expr, None) in
           let env = add_eq neq env in
-          (env, mk_id_expr ~n_env:env temp)
+          (env, mk_id_expr env temp)
       | _ -> .
       end
   | CE_app (CTYF_node cnode, args, cks) ->
       (* since we know that the function returns a bty, we need one new temporary var, and to add a new equation temp = f(args); return temp *)
-      let env, temp = add_var bty ck in
+      let env, temp = add_var env bty ck in
       let node_map, vars_map, vars_list, tfbyf_map, nvars, eq_list = env in
       let node_map, n_node = get_nnode node_map cnode in
       let nep = { tnepatt_desc = TPNE_var temp; tnepatt_type = NTY_bty bty; tnepatt_loc = loc } in
-      let eq = NEQ_app (nep, n_node, mk_ids_nexprpatt args, cks, resets) in
+      let eq = NEQ_app (nep, n_node, mk_ids_nexprpatt env args, cks, resets) in
       let env = add_eq eq (node_map, vars_map, vars_list, tfbyf_map, nvars, eq_list) in
-      (env, mk_id_expr ~n_env:env temp)
+      (env, mk_id_expr env temp)
   | CE_pair _ ->
       begin match bty with _ -> .
       end
@@ -418,14 +412,14 @@ and single_texpr_to_ncexpr : type a.
   (* we catch here the case of the merge, because it creates a useless new equation if we just use single_texpr_to_nexpr *)
   (* for all other cases, we just return NCE_expr (single_texpr_to_nexpr) *)
   let loc = expr.cexpr_loc in
-  let find_var ?n_env id =
-    let _, vars_map, _, _, _, _ = Option.value n_env ~default:env in
+  let find_var env id =
+    let _, vars_map, _, _, _, _ = env in
     match VMap.find_opt id vars_map with Some s -> s | None -> error loc (UnknownVar id)
   in
   (* build a shape from a single ck*)
   let mk_ck bty ck = NEC_shape (NECK_ck ck, Shape_bty bty) in
-  let mk_id_cexpr ?n_env (id, bty) =
-    let _, ck, _, _ = find_var ?n_env id in
+  let mk_id_cexpr env (id, bty) =
+    let _, ck, _, _ = find_var env id in
     let e =
       {
         nexpr_desc = NE_ident (id, bty);
@@ -439,8 +433,6 @@ and single_texpr_to_ncexpr : type a.
   let ck = match (expr.cexpr_clock, bty) with NEC_shape (NECK_ck ck, _), _ -> ck | _ -> . in
   let full_ck = mk_ck bty ck in
   match expr.cexpr_desc with
-  (*   | CE_app (CTYF_prim cprim, args, _) ->
-    begin match (cprim.cp_prim, args.tpatt_desc) with *)
   | CE_app
       ( CTYF_prim { cp_prim = TYP_merge; _ },
         {
@@ -461,7 +453,7 @@ and single_texpr_to_ncexpr : type a.
         _ ) ->
       ( env,
         {
-          ncexpr_desc = NCE_merge (v_cond, mk_id_cexpr v_true, mk_id_cexpr v_false);
+          ncexpr_desc = NCE_merge (v_cond, mk_id_cexpr env v_true, mk_id_cexpr env v_false);
           ncexpr_ty = bty;
           ncexpr_clock = full_ck;
           ncexpr_loc = loc;

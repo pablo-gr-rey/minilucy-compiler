@@ -67,7 +67,7 @@ let print_ceq fmt (CQ_eq (patt, expr, resets)) =
   let (NEC_shape (nec, _)) = expr.cexpr_clock in
   fprintf fmt "\t[%a]" print_neclocks nec
 
-let print_cnode fmt node =
+let print_cnode full_node fmt node =
   let (CF_desc (input, output, vars, num_abs_var)) = node.cn_desc in
 
   let rec print_ne_signature : type a. formatter -> a c_ne_patt -> unit =
@@ -97,9 +97,11 @@ let print_cnode fmt node =
     done
   in
 
-  fprintf fmt "@[<v>node %a %a. (@[%a@])@;returns @[(%a)@]@;%alet@[<v 4>@;%a@]@;tel@]"
-    Ident.print_full node.cn_name print_ckvars () (print_signature false) input print_ne_signature
-    output (print_signature true) vars (print_list_eol print_ceq) node.cn_equs
+  fprintf fmt "@[<v>node %a %a. (@[%a@])@;returns @[(%a)@]@;@]" Ident.print_full node.cn_name
+    print_ckvars () (print_signature false) input print_ne_signature output;
+  if full_node then
+    fprintf fmt "@[<v>%alet@[<v 4>@;%a@]@;tel@]" (print_signature true) vars
+      (print_list_eol print_ceq) node.cn_equs
 
 let print_cnode_list_std ndl =
-  List.iter (fun (Box_c_node nd) -> Format.printf "%a@\n@." print_cnode nd) ndl
+  List.iter (fun (Box_c_node nd) -> Format.printf "%a@\n@." (print_cnode true) nd) ndl

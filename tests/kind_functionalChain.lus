@@ -14,61 +14,61 @@ var
   eqs_stable, out_stable: bool;
 let
 
-  assert (input1 <  1.2); 
-  assert (input1 > -1.2); 
-  assert (input2 <  1.2); 
-  assert (input2 > -1.2); 
-  assert (input3 <  1.2); 
-  assert (input3 > -1.2);
+  -- assert (input1 <.  1.2); 
+  -- assert (input1 >. -.1.2); 
+  -- assert (input2 <.  1.2); 
+  -- assert (input2 >. -.1.2); 
+  -- assert (input3 <.  1.2); 
+  -- assert (input3 >. -.1.2);
 
-  equalized1 = input1 - equalization1;
-  df1 = equalized1 - three_output;
-  st1 = if (df1 > 0.5) then 0.5 else (if (df1 < -0.5) then -0.5 else df1);
+  equalized1 = input1 -. equalization1;
+  df1 = equalized1 -. three_output;
+  st1 = if (df1 >. 0.5) then 0.5 else (if (df1 <. -.0.5) then -.0.5 else df1);
   equalization1 =
-    0.0 fby (equalization1 + (st1 - satcentering) * 0.05);
+    0.0 fby (equalization1 +. (st1 -. satcentering) *. 0.05);
  
-  equalized2 = input2 - equalization2;
-  df2 = equalized2 - three_output;
-  st2 = if (df2 > 0.5) then 0.5 else (if (df2 < -0.5) then -0.5 else df2);
-  equalization2 = 0.0 fby (equalization2 + (st2 - satcentering) * 0.05);
+  equalized2 = input2 -. equalization2;
+  df2 = equalized2 -. three_output;
+  st2 = if (df2 >. 0.5) then 0.5 else (if (df2 <. -.0.5) then -.0.5 else df2);
+  equalization2 = 0.0 fby (equalization2 +. (st2 -. satcentering) *. 0.05);
 
-  equalized3 = input3 - equalization3;
-  df3 = equalized3 - three_output;
-  st3 = if (df3 > 0.5) then 0.5 else (if (df3 < -0.5) then -0.5 else df3);
-  equalization3 = 0.0 fby (equalization3 + (st3 - satcentering) * 0.05);
+  equalized3 = input3 -. equalization3;
+  df3 = equalized3 -. three_output;
+  st3 = if (df3 >. 0.5) then 0.5 else (if (df3 <. -.0.5) then -.0.5 else df3);
+  equalization3 = 0.0 fby (equalization3 +. (st3 -. satcentering) *. 0.05);
 
-  c1 = equalized1 > equalized2;
-  c2 = equalized2 > equalized3;
-  c3 = equalized3 > equalized1;
+  c1 = equalized1 >. equalized2;
+  c2 = equalized2 >. equalized3;
+  c3 = equalized3 >. equalized1;
 
   three_output = if (c1 = c2) then equalized2
                         else (if (c2 = c3) then equalized3
                                            else equalized1);
 
-  d1 = equalization1 > equalization2;
-  d2 = equalization2 > equalization3;
-  d3 = equalization3 > equalization1;
+  d1 = equalization1 >. equalization2;
+  d2 = equalization2 >. equalization3;
+  d3 = equalization3 >. equalization1;
 
   centering = if (d1 = d2) then equalization2
                            else (if (d2 = d3) then equalization3
                                               else equalization1);
   satcentering =
-    if (centering > 0.25) then 0.25
-                          else (if (centering < -0.25) then -0.25
+    if (centering >. 0.25) then 0.25
+                          else (if (centering <. -.0.25) then -.0.25
                                                        else centering);
 
-  output = three_output / 3.0 ;
+  output = three_output /. 3.0 ;
 
   -- stability property.
-  out_stable = (-1.2 <= output) and (output <= 1.2);
+  out_stable = (-.1.2 <=. output) and (output <=. 1.2);
 
   -- lemma usually known easing the process of proving the property.
-  eqs_stable = ( equalization1 <=  2.0 * 1.2) and
-               ( equalization1 >= -2.0 * 1.2) and
-               ( equalization2 <=  2.0 * 1.2) and
-               ( equalization2 >= -2.0 * 1.2) and
-               ( equalization3 <=  2.0 * 1.2) and
-               ( equalization3 >= -2.0 * 1.2);
+  eqs_stable = ( equalization1 <=.  2.0 *. 1.2) and
+               ( equalization1 >=. -.2.0 *. 1.2) and
+               ( equalization2 <=.  2.0 *. 1.2) and
+               ( equalization2 >=. -.2.0 *. 1.2) and
+               ( equalization3 <=.  2.0 *. 1.2) and
+               ( equalization3 >=. -.2.0 *. 1.2);
 
 --%property out_stable;
 --%property eqs_stable;
@@ -82,21 +82,21 @@ var
   c1,c2,c3 : bool;
   out_stable: bool;
 let
-  assert((-3.6 <= in1) and (in1 <= 3.6) and
-         (-3.6 <= in2) and (in2 <= 3.6));
+  -- assert((-3.6 <=. in1) and (in1 <=. 3.6) and
+        --  (-3.6 <=. in2) and (in2 <=. 3.6));
 
-  inp = in1 - 0.0392 * dtf;
-  sum1 = 0.0 -> 0.04 * (0.0 fby integ) + 0.15 * inp;
+  inp = in1 -. 0.0392 *. dtf;
+  sum1 = 0.0 -> 0.04 *. (0.0 fby integ) +. 0.15 *. inp;
 
-  c1 = (sum1 <=  1.0 and sum1 >= -1.0);
-  c2 = (sum1 >=  1.0 and inp < 0.0);
-  c3 = (sum1 <= -1.0 and inp > 0.0);
+  c1 = (sum1 <=.  1.0 and sum1 >=. -.1.0);
+  c2 = (sum1 >=.  1.0 and inp <. 0.0);
+  c3 = (sum1 <=. -.1.0 and inp >. 0.0);
 
-  integ = 0.0 -> (0.0 fby integ) + (if (c1 or c2 or c3) then inp else 0.0);
+  integ = 0.0 -> (0.0 fby integ) +. (if (c1 or c2 or c3) then inp else 0.0);
 
-  dtf = 0.0 -> in2 + 0.9608 * (0.0 fby dtf);
+  dtf = 0.0 -> in2 +. 0.9608 *. (0.0 fby dtf);
 
-  out_stable = ((-25.0 <= integ) and (integ <= 25.0));
+  out_stable = ((-.25.0 <=. integ) and (integ <=. 25.0));
 
   --%property out_stable;
 tel
@@ -105,8 +105,8 @@ tel
 
 node saturation(vin, min, max: real) returns (vout: real);
 let
-  vout = if (vin < min) then min
-                        else (if (vin > max) then max
+  vout = if (vin <. min) then min
+                        else (if (vin >. max) then max
                                              else vin);
 tel
 
@@ -137,7 +137,7 @@ var
   out_stable: bool;
 let
 
-  satmin = -1.2;
+  satmin = -.1.2;
   satmax = 1.2;
 
   -- saturating the input sensor signals.
@@ -151,7 +151,7 @@ let
   -- control law.
   output = controllaw(v1, v2);
 
-  out_stable = (-25.0 <= output) and (output <= 25.0);
+  out_stable = (-.25.0 <=. output) and (output <=. 25.0);
 
   --%property out_stable;
 
@@ -199,16 +199,16 @@ node range_monitor(
   ranged_signal: real
 );
 let
-  assert(min < max);
+  -- assert(min <. max);
 
-  out_of_range = signal > max or min < signal;
+  out_of_range = signal >. max or min <. signal;
 
   corrupt = latch(conf1(out_of_range, n));
 
   ranged_signal =
     if corrupt then default_signal
-    else (if signal > max then max
-          else (if signal < min then min
+    else (if signal >. max then max
+          else (if signal <. min then min
                                else signal));
 
 tel
@@ -256,15 +256,15 @@ var
   m1, m2, m3: int;
 let
   -- "10^-9" assumption on sensors.
-  assert (not corrupt1 or not corrupt2 or not corrupt3);
+  -- assert (not corrupt1 or not corrupt2 or not corrupt3);
   -- this is needed to ensure channels consistently pass command.
-  assert (m1 < m2 and m2 < m3);
+  -- assert (m1 <. m2 and m2 <. m3);
   -- safe is 0.0 (see 'command = ...').
-  assert (safe_value = 0.0);
+  -- assert (safe_value = 0.0);
 
   -- sensor range.
   max = 25.0;
-  min = -25.0;
+  min = -.25.0;
   -- sensor value if corrupt.
   default_value = 0.0;
 
@@ -297,7 +297,7 @@ let
              in_command1 or in_command2, m3);
 
   -- actual (safe) command.
-  command = safe_command1 +  safe_command2 +  safe_command3;
+  command = safe_command1 +.  safe_command2 +.  safe_command3;
   -- no one is in command when transitionning from one channel to another...
   no_command = not(in_command1 or in_command2 or in_command3);
 
@@ -338,7 +338,7 @@ let
     reconfiguration(channel1, channel2, channel3);
 
   stability =
-    ((-25.0 <= command) and (command <= 25.0));
+    ((-.25.0 <=. command) and (command <=. 25.0));
 
   arg = conf1(no_one_in_command, 25);
   no_command_bounded = not arg;

@@ -33,14 +33,16 @@ let report fmt = function
         Ident.print_full id
   | FbyWithReset ->
       fprintf fmt "internal error in objc: found a NEQ_fby with a non-empty reset list"
-  | ObjcError s -> fprintf fmt "%s" s
+  | ObjcError s -> fprintf fmt "internal error in objc: %s" s
 
 let find_var loc vars_type id =
   match VMap.find_opt id vars_type with None -> error loc (UnknownVar id) | Some s -> s
 
 let rec control loc ctx ck instr =
   match ck with
-  | CK_var abs_ck -> OCS_case (OCE_var ctx.occ_abs_clocks.(abs_ck), [ instr ], [])
+  | CK_var abs_ck ->
+      if ctx.occ_is_single_clock then instr
+      else OCS_case (OCE_var ctx.occ_abs_clocks.(abs_ck), [ instr ], [])
   | CK_on (ck', true, v) -> control loc ctx ck' (OCS_case (OCE_var v, [ instr ], []))
   | CK_on (ck', false, v) -> control loc ctx ck' (OCS_case (OCE_var v, [], [ instr ]))
 
@@ -120,9 +122,32 @@ let translate_eq eq ctx =
   | NEQ_app (patt, f, args, insts_ck, resets) ->
       let oce_args = translate_patt ctx args in
       let o = (Ident.make_obj f.nn_name.name ctx.occ_node_name, f) in
+      (* to include less IF's, if the function has only one clock argument, we could move it to base and here control the step call on this clock instead *)
+      let loc = patt.tnepatt_loc in
+      let rec ck_to_expr = function
+        | CK_var a ->
+            if ctx.occ_is_single_clock then
+              error_other loc "ck_to_expr received un-handled CK_var argument"
+            else
+              (* printf "accessing (2!!) abs clock %d in node %a n_abs_clocks %d\n" a Ident.print_full
+                ctx.occ_node_name (Array.length ctx.occ_abs_clocks); *)
+              OCE_var ctx.occ_abs_clocks.(a)
+        | CK_on (CK_var _, b, x) when ctx.occ_is_single_clock ->
+            if b then OCE_var x else OCE_unop (Unop_not, OCE_var x)
+        | CK_on (ck, b, x) ->
+            OCE_binop
+              (Binop_and, ck_to_expr ck, if b then OCE_var x else OCE_unop (Unop_not, OCE_var x))
+      in
+      let call_stmt =
+        match insts_ck with
+        | [] -> error_other loc "application call with 0 clock variable"
+        | [ CK_var _ ] when ctx.occ_is_single_clock -> OCS_step (patt, o, oce_args, [])
+        | [ ck ] -> OCS_case (ck_to_expr ck, [ OCS_step (patt, o, oce_args, []) ], [])
+        | cks -> OCS_step (patt, o, oce_args, List.map ck_to_expr cks)
+      in
       let full_stmts =
         match resets with
-        | [] -> OCS_step (patt, o, oce_args, insts_ck) :: ctx.occ_stmts
+        | [] -> call_stmt :: ctx.occ_stmts
         | e0 :: exprs ->
             let reset_expr =
               List.fold_left
@@ -135,10 +160,8 @@ let translate_eq eq ctx =
               match (e0.nexpr_clock, e0.nexpr_ty) with NEC_shape (NECK_ck ck, _), _ -> ck | _ -> .
             in
             control e0.nexpr_loc ctx ck (OCS_case (reset_expr, [ OCS_reset o ], []))
-            :: OCS_step (patt, o, oce_args, insts_ck)
-            :: ctx.occ_stmts
+            :: call_stmt :: ctx.occ_stmts
       in
-      (* TODO: to include less IF's, if the function has only one clock argument, we could move it to base and here control the step call on this clock instead *)
       {
         ctx with
         occ_init = OCS_reset o :: ctx.occ_init;
@@ -213,7 +236,7 @@ let translate_node node =
   let mk_clock_var i : bool typed_var =
     (Ident.make_stream ("ck_" ^ string_of_int i) node.nn_name, BTY_bool)
   in
-  let abs_clocks = Array.init n_abs_clocks mk_clock_var in
+  let abs_clocks = if n_abs_clocks > 1 then Array.init n_abs_clocks mk_clock_var else [||] in
 
   let add_ck vars_map (id, _) = VMap.add id (Vclock, CK_var (-1)) vars_map in
   (* clocks instances have no well-defined clocks as they do not correspond to a lustre stream *)
@@ -227,6 +250,7 @@ let translate_node node =
       occ_vars = TVSet.of_list (List.map fst (list_of_cpatt vars));
       occ_stmts = [];
       occ_vars_type = vars_map;
+      occ_is_single_clock = n_abs_clocks = 1;
       occ_abs_clocks = abs_clocks;
       occ_node_name = node.nn_name;
     }
@@ -244,6 +268,7 @@ let translate_node node =
     ocd_output = ocnepatt_of_cnepatt clock_arg_to_clock output;
     ocd_vars = ctx.occ_vars;
     ocd_vars_type = VMap.map fst ctx.occ_vars_type;
+    ocd_is_single_clock = ctx.occ_is_single_clock;
     ocd_abs_clocks = ctx.occ_abs_clocks;
     ocd_stmts = join_stmt ctx.occ_stmts;
   }

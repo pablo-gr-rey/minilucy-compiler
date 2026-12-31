@@ -14,7 +14,7 @@ let get_ctype : type a. a bty -> string = function
   | BTY_real -> "double"
 
 (* we replace nil by an arbitrary value *)
-(* initialization analysis (TODO) ensures that the value we choose does not affect the observable behavior of the program *)
+(* initialization analysis ensures that the value we choose does not affect the observable behavior of the program *)
 let print_c_const : type a. formatter -> a const -> unit =
  fun fmt c ->
   match c with
@@ -69,8 +69,11 @@ and print_binop : type a b c.
 
 (* if var is an output, then print result.var, otherwise var *)
 and print_var def fmt var =
-  if not (VMap.mem var def.var_map) then
-    error dummy_loc "unknown var %a (not in var_map)" Ident.print_full var;
+  if not (VMap.mem var def.var_map) then begin
+    let (Box_oc_definition ocd) = def.node_origin in
+    error dummy_loc "internal error in c_printer for node %a: unknown var %a (not in var_map)"
+      Ident.print_full ocd.ocd_name Ident.print_full var
+  end;
   match VMap.find var def.var_map with
   | Vinput | Vlocal | Vclock -> fprintf fmt "%a" Ident.print_full var
   | Vstate -> fprintf fmt "self->%a" Ident.print_full var
@@ -111,19 +114,12 @@ and print_cstmt ctx def fmt stmt =
           Ident.print_full obj
   | OCS_step (vars, (inst, _), args, insts_cks) ->
       let called_node, ret_var = VMap.find inst ctx in
-      let (Box_oc_definition node_origin) = def.node_origin in
-      let rec print_clock : formatter -> Clocked_ast.clock -> unit =
-       fun fmt -> function
-         | CK_var a -> Ident.print_full fmt (fst node_origin.ocd_abs_clocks.(a))
-         | CK_on (ck, b, (x, _)) ->
-             fprintf fmt "%a && %s%a" print_clock ck (if b then "" else "!") Ident.print_full x
-      in
       let print_mem fmt () = fprintf fmt "&self->%a" Ident.print_full inst in
       fprintf fmt "@[%a = %a(@[%a@]);@]" Ident.print_full ret_var Ident.print_full
         called_node.node_step
         (print_3_lists
            (fun fmt (Box_oc_expr e) -> print_cexpr ctx def fmt e)
-           print_clock print_mem ", ")
+           (print_cexpr ctx def) print_mem ", ")
         ( list_of_oc_expr_patt args,
           insts_cks,
           if Option.is_some called_node.node_mem then [ () ] else [] );
@@ -160,7 +156,7 @@ and print_cstmt ctx def fmt stmt =
 and print_cstmts ctx indent def fmt cstmts =
   if indent then fprintf fmt "@[<v 4>    " else fprintf fmt "@[<v>";
   print_list_eol (print_cstmt ctx def) fmt cstmts;
-  fprintf fmt "@]@;"
+  fprintf fmt "@]"
 
 let print_struct fmt str =
   let handle_field (Box_typed_var (id, bty)) = (get_ctype bty, Ident.get_full id) in
@@ -178,6 +174,7 @@ let print_node_res_signature fmt def =
 
 (* convention:
 ret_name step(input1, ..., input_k, ck_1, ..., ck_l, mem* self)
+if there is only one clock variable, then we do not include the clock arguments
 *)
 let print_node_step_signature fmt def =
   let (Box_oc_definition node_origin) = def.node_origin in
@@ -256,9 +253,7 @@ let build_c_file filename defs_list defs_map =
     (print_list (print_node defs_map) "")
     defs_list
 
-let build_main_file basename defs_list main_node_opt cmp_hept =
-  let n_steps = 10000 in
-  (* TODO: hardcoded *)
+let build_main_file basename defs_list n_steps float_tol main_node_opt cmp_hept =
   let nodes =
     match main_node_opt with
     | Some main_node ->
@@ -441,8 +436,8 @@ let build_main_file basename defs_list main_node_opt cmp_hept =
           | BTY_bool -> fprintf fmt "(bool)(rand() & 1)"
           | BTY_int ->
               fprintf fmt "rand() %% 100 + 1"
-              (* some nodes cannot handle inputs being 0 (ex. counter_modulo), of course this gives no guarantee but it seems to work well enough to test on most files *)
-          | BTY_real -> fprintf fmt "(double)rand() / (double)RAND_MAX * 10.0"
+              (* some nodes cannot handle inputs being 0 (ex. counter_modulo) so we add 1, of course this gives no guarantee but it seems to work well enough to test on most files *)
+          | BTY_real -> fprintf fmt "(double)rand() / (double)RAND_MAX * 10.0 + 10.0"
         in
         fprintf fmt "input_%a_%a = %a;@;" Ident.print_full nn_name Ident.print_full id print_rand ()
       in
@@ -470,8 +465,8 @@ let build_main_file basename defs_list main_node_opt cmp_hept =
               fprintf fmt "hept_ret_%a.%s != ret_%a.%a" Ident.print_full nn_name id.name
                 Ident.print_full nn_name Ident.print_full id
           | BTY_real ->
-              fprintf fmt "fabs(hept_ret_%a.%s - ret_%a.%a) > 1e-3" Ident.print_full nn_name id.name
-                Ident.print_full nn_name Ident.print_full id (* TODO: hardcoded *)
+              fprintf fmt "fabs(hept_ret_%a.%s - ret_%a.%a) > %f" Ident.print_full nn_name id.name
+                Ident.print_full nn_name Ident.print_full id float_tol
         in
         let cmp_var fmt (var, ck) =
           match ck with
@@ -517,7 +512,7 @@ let build_main_file basename defs_list main_node_opt cmp_hept =
     "@[<v>// file auto-generated from Lustre file %s.lus@;%a@;int main(void) {@;%a}@;@]" basename
     print_includes () (print_list_eol print_node_test) nodes
 
-let print_c_files defs basename gen_main gen_hept node =
+let print_c_files defs basename gen_main gen_hept n_steps float_tol node =
   (* build the node infos *)
   let defs_map, defs_list = List.fold_left build_def_info (VMap.empty, []) defs in
   let defs_list = List.rev defs_list in
@@ -527,7 +522,7 @@ let print_c_files defs basename gen_main gen_hept node =
   let c_file = build_c_file basename defs_list defs_map in
   let main_file =
     match (gen_main, gen_hept) with
-    | true, _ -> Some (build_main_file basename defs_list node gen_hept)
+    | true, _ -> Some (build_main_file basename defs_list n_steps float_tol node gen_hept)
     | false, true -> error dummy_loc "Cannot specify -compare-hept without -gen-main"
     | false, false -> None
   in

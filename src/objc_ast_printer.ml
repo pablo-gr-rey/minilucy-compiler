@@ -38,11 +38,13 @@ and print_ocexpp : type a. var_type VMap.t -> formatter -> a oc_expr_patt -> uni
  fun vars_type fmt nep ->
   match nep with OCEXPP_unit -> () | OCEXPP_patt nenep -> print_ocneexpp vars_type fmt nenep
 
-and print_c_clock abs_clocks fmt (ck : Clocked_ast.clock) =
+and print_c_clock def fmt (ck : Clocked_ast.clock) =
   match ck with
-  | CK_var abs -> Ident.print_full fmt (fst abs_clocks.(abs))
+  | CK_var abs ->
+      if def.ocd_is_single_clock then fprintf fmt "base"
+      else Ident.print_full fmt (fst def.ocd_abs_clocks.(abs))
   | CK_on (ck', b, (id, _)) ->
-      fprintf fmt "%a on %s%a" (print_c_clock abs_clocks) ck'
+      fprintf fmt "%a on %s%a" (print_c_clock def) ck'
         (if b then "" else "not ")
         Ident.print_full id
 
@@ -53,7 +55,7 @@ and print_ocstmt vars_type abs_clocks fmt = function
   | OCS_step (v_patt, (inst, _), args, cks) ->
       fprintf fmt "@[(%a) = @[%a@].step(@[%a@] {abs_clocks = %a})@];" (print_ne_patt false) v_patt
         Ident.print_full inst (print_ocexpp vars_type) args
-        (print_list (print_c_clock abs_clocks) ", ")
+        (print_list (print_ocexpr vars_type) ", ")
         cks
   | OCS_case (expr, stmtT, stmtF) ->
       let print_else fmt () =
@@ -82,13 +84,10 @@ and print_abs_clocks fmt arr =
 and print_oc_ne_c_patt : type a. (_, _) oc_definition -> formatter -> a oc_ne_c_patt -> unit =
  fun def fmt -> function
   | OCCNEP_var ((id, bty), ck) ->
-      fprintf fmt "%a %a {%a}" print_bty bty Ident.print_full id
-        (print_c_clock def.ocd_abs_clocks)
-        ck
+      fprintf fmt "%a %a {%a}" print_bty bty Ident.print_full id (print_c_clock def) ck
   | OCCNEP_cons ((id, bty), ck, nep) ->
-      fprintf fmt "%a %a {%a}; %a" print_bty bty Ident.print_full id
-        (print_c_clock def.ocd_abs_clocks)
-        ck (print_oc_ne_c_patt def) nep
+      fprintf fmt "%a %a {%a}; %a" print_bty bty Ident.print_full id (print_c_clock def) ck
+        (print_oc_ne_c_patt def) nep
 
 and print_oc_c_patt : type a. (_, _) oc_definition -> formatter -> a oc_c_patt -> unit =
  fun def fmt -> function OCCP_unit -> () | OCCP_patt p -> print_oc_ne_c_patt def fmt p

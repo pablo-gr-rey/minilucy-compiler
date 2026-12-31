@@ -704,8 +704,7 @@ and rebuild_expr : type a. init IMap.t -> a i_expr -> a i_expr =
   | IE_null_app (f, inits) ->
       mk (IE_null_app (f, List.map (rebuild_single_init expr.iexpr_loc varMap) inits))
 
-and rebuild_eq : type a. init IMap.t -> i_equation -> i_equation =
- fun varMap -> function
+and rebuild_eq varMap = function
   | IQ_eq (vars, expr) -> IQ_eq (vars, rebuild_expr varMap expr)
   | IQ_reset (eqs, cond) -> IQ_reset (List.map (rebuild_eq varMap) eqs, rebuild_expr varMap cond)
 

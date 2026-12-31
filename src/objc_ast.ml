@@ -30,7 +30,7 @@ and oc_stmt =
   | OCS_assign : 'a typed_var * 'a oc_expr -> oc_stmt (* assignment of a local or state variable *)
   | OCS_reset : ('a, 'b) oc_node_inst -> oc_stmt (* o.reset() *)
   | OCS_step :
-      'b t_ne_patt * ('a, 'b) oc_node_inst * 'a oc_expr_patt * clock list
+      'b t_ne_patt * ('a, 'b) oc_node_inst * 'a oc_expr_patt * bool oc_expr list
       -> oc_stmt (* (x_1, ..., x_k) = o.step(e_1, ..., e_l, ck_1, ..., ck_m) *)
   | OCS_case of bool oc_expr * oc_stmt list * oc_stmt list (* if (x) {s_1} else {s_2} *)
 
@@ -59,6 +59,7 @@ and ('a, 'b) oc_definition = {
   ocd_vars : TVSet.t; (* local variables *)
   ocd_vars_type : var_type VMap.t;
       (* for each temp variable, whether it is an input, output, state or temp var (redundant but useful) *)
+  ocd_is_single_clock : bool; (* whether the function has only one abstract clock variable *)
   ocd_abs_clocks : bool typed_var array; (* list of clock arguments *)
   ocd_stmts : oc_stmt list; (* step(input) returns (output) = var (vars) in S *)
 }
@@ -72,6 +73,7 @@ and oc_context = {
   occ_vars : TVSet.t;
   occ_stmts : oc_stmt list;
   occ_vars_type : (var_type * clock) VMap.t;
+  occ_is_single_clock : bool; (* whether the function has only one abstract clock variable *)
   occ_abs_clocks : bool typed_var array;
   occ_node_name : Ident.t;
 }

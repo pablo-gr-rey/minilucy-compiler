@@ -1,6 +1,5 @@
 open Format
 open Init_ast
-open Typed_ast
 open Typed_ast_printer
 open Init
 
@@ -53,7 +52,7 @@ let rec print_ieq fmt = function
       fprintf fmt "reset @[<v 4>@;%a@]@;every (%a)" (print_list_eol print_ieq) ieq_list print_iexpr
         cond
 
-let print_inode fmt node =
+let print_inode full_node fmt node =
   let (IF_desc (input, output, vars, num_abs_var, constraints)) = node.in_desc in
 
   let rec print_ne_signature : type a. formatter -> a i_ne_patt -> unit =
@@ -89,9 +88,11 @@ let print_inode fmt node =
     fprintf fmt " with constraints %a" print_constraints constraints
   in
 
-  fprintf fmt "@[<v>node %a %a. (@[%a@])@;returns @[(%a)@]@;%alet@[<v 4>@;%a@]@;tel@]"
-    Ident.print_full node.in_name print_invars () (print_signature false) input print_ne_signature
-    output (print_signature true) vars (print_list_eol print_ieq) node.in_equs
+  fprintf fmt "@[<v>node %a %a. (@[%a@])@;returns @[(%a)@]@;@]" Ident.print_full node.in_name
+    print_invars () (print_signature false) input print_ne_signature output;
+  if full_node then
+    fprintf fmt "%alet@[<v 4>@;%a@]@;tel@]" (print_signature true) vars (print_list_eol print_ieq)
+      node.in_equs
 
 let print_inode_list_std ndl =
-  List.iter (fun (Box_i_node nd) -> Format.printf "%a@\n@." print_inode nd) ndl
+  List.iter (fun (Box_i_node nd) -> Format.printf "%a@\n@." (print_inode true) nd) ndl

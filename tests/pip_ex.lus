@@ -1,12 +1,14 @@
 (* 2014 bourke. the "priority inheritance" protocol, version 2. *)
 
+(* I changed `mod` to `%` to be compatible with heptc *)
+
 node counter_modulo (tick : bool; max : int)
 returns (c : int);
 var pc : int; vinit : bool;
 let
   vinit = true fby false;
   pc = 0 fby c;
-  c = if vinit then 0 else if tick then (pc + 1) mod max else pc;
+  c = if vinit then 0 else if tick then ((pc + 1) % max) else pc;
 tel;
 
 -- high-priority process

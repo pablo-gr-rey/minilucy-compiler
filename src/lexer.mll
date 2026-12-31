@@ -97,6 +97,14 @@ rule token = parse
       { COMP Op_lt }
   | "<="
       { COMP Op_le }
+  | ">."
+      { COMP Op_gt }
+  | ">=."
+      { COMP Op_ge }
+  | "<."
+      { COMP Op_lt }
+  | "<=."
+      { COMP Op_le }
   | "<>"
       { NEQ }
   | "=>"
