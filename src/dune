@@ -13,6 +13,9 @@
   graph
   hept_utils
   ident
+  init
+  init_ast
+  init_ast_printer
   lexer
   main
   norm_ast_printer

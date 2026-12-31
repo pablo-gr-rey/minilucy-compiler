@@ -418,7 +418,7 @@ let rec clock_expr : type a.
   match expr.eexpr_desc with
   | EE_const c ->
       (* const: ∀α, [α] *)
-      let bty = Expansion.bty_of_const c in
+      let bty = bty_of_const c in
       let abs = VarEnv.new_var env in
       (node_map, mk (CE_const c) (NECK_ck (CK_var abs)) (Shape_bty bty))
   | EE_ident var ->

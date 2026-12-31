@@ -7,6 +7,7 @@ open Lexer
 let usage = "usage: " ^ Sys.argv.(0) ^ " [options] file.lus main"
 let parse_only = ref false
 let type_only = ref false
+let init_only = ref false
 let exp_only = ref false
 let clock_only = ref false
 let norm_only = ref false
@@ -14,6 +15,7 @@ let sched_only = ref false
 let simpl_only = ref false
 let sched_fby_only = ref false
 let objc_only = ref false
+let no_init = ref false
 let verbose = ref false
 let no_simpl = ref false
 let c_folder = ref "."
@@ -27,6 +29,7 @@ let spec =
   [
     ("-parse-only", Arg.Set parse_only, "  stops after parsing");
     ("-type-only", Arg.Set type_only, "  stops after typing");
+    ("-init-only", Arg.Set init_only, "    stops after initialization analysis");
     ("-exp-only", Arg.Set exp_only, "  stops after expansion");
     ("-clock-only", Arg.Set clock_only, "  stops after clock inference");
     ("-norm-only", Arg.Set norm_only, "  stops after normalization");
@@ -34,6 +37,7 @@ let spec =
     ("-simpl-only", Arg.Set simpl_only, "  stops after simplifying dataflow");
     ("-sched-only", Arg.Set sched_fby_only, "  stops after scheduling fbys");
     ("-objc-only", Arg.Set objc_only, "  stops after conversion to Obj-C");
+    ("-no-init", Arg.Set no_init, "skip initialization analysis");
     ("-verbose", Arg.Set verbose, "print intermediate transformations");
     ("-no-simpl", Arg.Set no_simpl, "skip the simplification step");
     ("-v", Arg.Set verbose, "print intermediate transformations");
@@ -113,6 +117,18 @@ let () =
       Typed_ast_printer.print_tnode_list ft
     end;
     if !type_only then exit 0;
+
+    if not !no_init then begin
+      Init.main_node := !main_node;
+      let it = Init.init_nodes ft in
+      if !verbose then begin
+        Format.printf "/**************************************/@.";
+        Format.printf "/* Initialized ast                    */@.";
+        Format.printf "/**************************************/@.";
+        Init_ast_printer.print_inode_list_std it
+      end
+    end;
+    if !init_only then exit 0;
 
     let et = Expansion.expand_nodes ft in
     if !verbose then begin
@@ -231,6 +247,10 @@ let () =
   | Typing.Error (l, e) ->
       Asttypes.report_loc l;
       eprintf "%a\n@." Typing.report e;
+      exit 1
+  | Init.Error (l, e) ->
+      Asttypes.report_loc l;
+      eprintf "%a\n@." Init.report e;
       exit 1
   | Expansion.Error (l, e) ->
       Asttypes.report_loc l;

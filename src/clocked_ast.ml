@@ -1,5 +1,6 @@
 open Asttypes
 open Typed_ast
+open Init_ast
 
 (* this is exactly the same as expanded AST, except expressions are clocked and functions contain their clock signature *)
 (* I did not try to go fully with GADT: function calls are not verified structurally, i.e. it is possible to build incorrect calls, but otherwise it was frankly a mess *)
@@ -17,12 +18,8 @@ and 'a neclocks =
   | NECK_pair : clock * 'a neclocks -> (unit * 'a) neclocks
 
 (* type of a clock of the same shape as 'a *)
+(* same_shape is a relation guaranteeing that an init/clock list and a nety/nepatt have the same shape, i.e. it can relate int * (bool * bool) to unit * (unit * unit) *)
 and 'a neclocks_shape = NEC_shape : 'b neclocks * ('a, 'b) same_shape -> 'a neclocks_shape
-
-(* relation guaranteeing that a clock list and a nety/nepatt have the same shape *)
-and (_, _) same_shape =
-  | Shape_bty : 'a bty -> ('a, unit) same_shape
-  | Shape_pair : 'a bty * ('b, 'c) same_shape -> ('a * 'b, unit * 'c) same_shape
 
 type (_, _) clocked_func =
   | CTYF_node : ('a, 'b) c_node -> ('a, 'b) clocked_func

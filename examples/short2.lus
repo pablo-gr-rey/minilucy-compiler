@@ -6,17 +6,30 @@
 
 -- node copy(a, b: int) returns (x, y: int);
 -- let
---    x = a;
---    y = b;
+--    x = b;
+--    y = a;
 -- tel;
 
 -- node test_clock(a: int; c: bool) returns (x, y: int);
 -- let
 --    (x, y) = copy(a when not c, a when c);
 -- tel;
+
 -- node bli() returns (b: bool);
 -- let
 --    b = (1, 2) = (3, 4);
+-- tel;
+
+
+-- node tt(a: int) returns (b: int);
+-- let
+--    b = a + a;
+-- tel;
+
+-- node copy2(a, b: int) returns (x, y: int);
+-- let
+--    x = a;
+--    y = a + b;
 -- tel;
 
 
@@ -27,28 +40,28 @@
 --     o = 0 fby (1 + 4 -> pre o);
 -- tel;
 
-node t_reset() returns (d, e: int);
-var c: bool;
-let
-   reset
-      e = d + 1;
-      d = (2 fby 3);
-   every (c and not c);
-   c = true fby false;
-tel;
+-- node t_reset() returns (d, e: int);
+-- var c: bool;
+-- let
+--    reset
+--       e = d + 1;
+--       d = (2 fby 3);
+--    every (c and not c);
+--    c = true fby false;
+-- tel;
 
-node fb_y() returns (d: int);
-let
-   d = 0 fby (1+d);
-tel;
+-- node fb_y() returns (d: int);
+-- let
+--    d = 0 fby (1+d);
+-- tel;
 
-node res(c: bool) returns (d, e: int);
-let
-   reset
-      d = 0 fby (1+d);
-      e = fb_y();
-   every c;
-tel;
+-- node res(c: bool) returns (d, e: int);
+-- let
+--    reset
+--       d = 0 fby (1+d);
+--       e = fb_y();
+--    every c;
+-- tel;
 
 -- node test(a: int) returns (o1, o2: int);
 -- let
@@ -63,3 +76,29 @@ tel;
 --    b = a;
 --    c = b + 1;
 -- tel;
+
+-- node bad_init(a: int) returns (b: int);
+-- let
+--    b = a -> pre a;
+-- tel;
+
+node add(x: int) returns (z: int);
+let
+   z = (x + x) + x;
+tel;
+
+node min(x, y: int) returns (z: int);
+let
+   z = if x <= y then x else y;
+tel;
+
+node low(x, y: int) returns (l: int);
+let
+   l = x -> min(min(x, y), pre l);
+tel;
+
+node main(x, y: int) returns (l: int);
+let
+   l = low(x, pre y);
+   -- l = pre x;
+tel;

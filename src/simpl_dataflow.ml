@@ -18,6 +18,7 @@ open Typed_ast
 open Clocked_ast
 open Norm_ast
 open Typing
+open Typed_ast
 open Typed_ast_printer
 open Format
 
@@ -95,17 +96,6 @@ module EMap = Map.Make (struct
 
   let compare = compare
 end)
-
-(* same as List.fold_left: fold_nepatt f init [b1; ...; bn] is f (... (f (f init b1) b2) ...) bn.*)
-let rec fold_tnepatt : type b. ('a -> boxed_typed_var -> 'a) -> 'a -> b t_ne_patt -> 'a =
- fun f init nep ->
-  match nep.tnepatt_desc with
-  | TPNE_var x -> f init (Box_typed_var x)
-  | TPNE_cons (x, nep') -> fold_tnepatt f (f init (Box_typed_var x)) nep'
-
-let fold_tpatt : type b. ('a -> boxed_typed_var -> 'a) -> 'a -> b t_patt -> 'a =
- fun f init patt ->
-  match patt.tpatt_desc with TP_unit -> init | TP_patt nep -> fold_tnepatt f init nep
 
 let rec fold_cnepatt : type b. ('a -> boxed_typed_var -> 'a) -> 'a -> b c_ne_patt -> 'a =
  fun f init nep ->

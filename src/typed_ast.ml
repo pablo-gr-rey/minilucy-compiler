@@ -172,3 +172,33 @@ let eq_ty : type a b. a ty -> b ty -> (a, b) eq option =
   | TY_nty tx, TY_nty ty -> eq_nety tx ty
   | TY_unit, TY_unit -> Some Refl
   | _ -> None
+
+(* same as List.fold_left: fold_nepatt f init [b1; ...; bn] is f (... (f (f init b1) b2) ...) bn.*)
+let rec fold_tnepatt : type b. ('a -> boxed_typed_var -> 'a) -> 'a -> b t_ne_patt -> 'a =
+ fun f init nep ->
+  match nep.tnepatt_desc with
+  | TPNE_var x -> f init (Box_typed_var x)
+  | TPNE_cons (x, nep') -> fold_tnepatt f (f init (Box_typed_var x)) nep'
+
+let fold_tpatt : type b. ('a -> boxed_typed_var -> 'a) -> 'a -> b t_patt -> 'a =
+ fun f init patt ->
+  match patt.tpatt_desc with TP_unit -> init | TP_patt nep -> fold_tnepatt f init nep
+
+let rec iter_tnepatt : type a. (boxed_typed_var -> unit) -> a t_ne_patt -> unit =
+ fun f nep ->
+  match nep.tnepatt_desc with
+  | TPNE_var x -> f (Box_typed_var x)
+  | TPNE_cons (x, nep') ->
+      f (Box_typed_var x);
+      iter_tnepatt f nep'
+
+let iter_tpatt : type a. (boxed_typed_var -> unit) -> a t_patt -> unit =
+ fun f patt -> match patt.tpatt_desc with TP_unit -> () | TP_patt nep -> iter_tnepatt f nep
+
+let bty_of_const : type a. a const -> a bty = function
+  | TC_int _ -> BTY_int
+  | TC_bool _ -> BTY_bool
+  | TC_real _ -> BTY_real
+  | TC_nil_int -> BTY_int
+  | TC_nil_bool -> BTY_bool
+  | TC_nil_real -> BTY_real

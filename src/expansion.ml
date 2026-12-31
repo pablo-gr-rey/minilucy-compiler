@@ -22,14 +22,6 @@ let report fmt = function
 
 let error loc e = raise (Error (loc, e))
 
-let bty_of_const : type a. a const -> a bty = function
-  | TC_int _ -> BTY_int
-  | TC_bool _ -> BTY_bool
-  | TC_real _ -> BTY_real
-  | TC_nil_int -> BTY_int
-  | TC_nil_bool -> BTY_bool
-  | TC_nil_real -> BTY_real
-
 (* when we build a function call, we have to get the e_node from the corresponding t_node *)
 (* this map t_node.id -> e_node. the issue is that I do not see how to easily ensure that this map maintain type (e.g. that it maps a ('a, 'b) t_node to a ('a, 'b) e_node) *)
 (* (the only way I see without re-implementing stdlib map is to maintain a list of boxed ('a, 'b) t_node * ('a, 'b) e_node) and search linearly for a map; there are some libraries e.g. gmap which provide this feature, but it is essentially maintaining the invariant and asserting false if it is broken, so this is the same as raising errors myself) *)

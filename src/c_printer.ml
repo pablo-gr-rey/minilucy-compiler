@@ -455,7 +455,6 @@ let build_main_file basename defs_list main_node_opt cmp_hept =
         let dec_mem fmt () = fprintf fmt "&mem_%a" Ident.print_full nn_name in
         let dec_hept_out fmt () = fprintf fmt "&hept_ret_%a" Ident.print_full nn_name in
         let dec_hept_mem fmt () = fprintf fmt "&hept_mem_%a" Ident.print_full nn_name in
-        (* PABLI ICI *)
         fprintf fmt "ret_%a = %a(%a);@;%s(%a);@;" Ident.print_full nn_name Ident.print_full
           node.node_step
           (print_3_lists dec_input dec_clock dec_mem ", ")

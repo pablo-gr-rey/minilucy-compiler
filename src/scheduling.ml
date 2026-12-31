@@ -109,24 +109,16 @@ let schedule_equs loc equs_l =
   let graph = Graph.create n_equs in
 
   (* add an edge from i to j for all equations j which read the value of x (where i is the index of the equation writing x) *)
-  let add_edges i x =
+  let add_edges i (Box_typed_var (x, _)) =
     match VMap.find_opt x reads with
     | None -> ()
     | Some s -> ISet.iter (fun j -> Graph.add_edge i j graph) s
   in
 
-  let rec iter_patt : type a. (Ident.t -> unit) -> a t_ne_patt -> unit =
-   fun f nep ->
-    match nep.tnepatt_desc with
-    | TPNE_var (x, _) -> f x
-    | TPNE_cons ((x, _), nep') ->
-        f x;
-        iter_patt f nep'
-  in
-
   let handle_eq i = function
-    | NEQ_ce ((x, _), _, _) | NEQ_fby ((x, _), _, _, _) -> add_edges i x
-    | NEQ_app (patt, _, _, _, _) -> iter_patt (add_edges i) patt
+    | NEQ_ce (x, _, _) -> add_edges i (Box_typed_var x)
+    | NEQ_fby (x, _, _, _) -> add_edges i (Box_typed_var x)
+    | NEQ_app (patt, _, _, _, _) -> iter_tnepatt (add_edges i) patt
   in
   Array.iteri handle_eq equs;
 

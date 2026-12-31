@@ -189,15 +189,6 @@ let schedule_equs loc node_name vars_map equs_l =
   (* apply f i for all equations i which read the value of x *)
   let iter_reads f x = match VMap.find_opt x reads with None -> () | Some s -> ISet.iter f s in
 
-  let rec iter_patt : type a. (Ident.t -> unit) -> a t_ne_patt -> unit =
-   fun f nep ->
-    match nep.tnepatt_desc with
-    | TPNE_var (x, _) -> f x
-    | TPNE_cons ((x, _), nep') ->
-        f x;
-        iter_patt f nep'
-  in
-
   (* we need edges reads(x) -> x = v fby a and edges x+ = e+ -> reads(x+) *)
   let handle_eq i = function
     | NEQ_ce ((x, _), _, _) ->
@@ -208,7 +199,9 @@ let schedule_equs loc node_name vars_map equs_l =
         iter_reads (fun j -> Graph.add_edge j i graph) x
     | NEQ_app (patt, _, _, _, _) ->
         (* x+ = f(e+): we must add edges from eq to all reads(x_i) *)
-        iter_patt (fun x -> iter_reads (fun j -> Graph.add_edge i j graph) x) patt
+        iter_tnepatt
+          (fun (Box_typed_var (x, _)) -> iter_reads (fun j -> Graph.add_edge i j graph) x)
+          patt
   in
   Array.iteri handle_eq equs;
 
