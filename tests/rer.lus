@@ -16,8 +16,8 @@ let
   edge = i and (false fby (not i));
   ck = edge or (false fby o);
   v = merge ck
-            (count_down((edge, n) when ck))
-            (0 when not ck);
+            (true -> count_down((edge, n) when ck))
+            (false -> 0 when not ck);
   o = v > 0;
 tel
 

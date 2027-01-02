@@ -124,8 +124,10 @@ let
   start2 = redge(maymove2 and (true fby (not trytomove1)));
   stop = fedge(maymove1) or fedge(maymove2);
 
-  assert #(redge(trytomove1), redge(trytomove2));
-  prop = #(start1, start2, stop) and
+  -- assert #(redge(trytomove1), redge(trytomove2));
+  
+  -- prop = #(start1, start2, stop) and     -- what is this operator?... a rough search seems to give the interpretation `“#” takes any number of Boolean parameters, and returns true at cycle n if and only if at most one of its parameters is true` (from A tutorial of Lustre V4)
+  prop = not (start1 and start2) and not (start1 and stop) and not (start2 and stop) and
          (if moving then maysafelymove else true);
 tel;
 

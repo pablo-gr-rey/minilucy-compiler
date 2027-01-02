@@ -65,19 +65,56 @@ let rec translate_expr : type a. oc_context -> a n_expr -> a oc_expr =
       and oce2 = translate_expr ctx ne2 in
       OCE_if (oce_cond, oce1, oce2)
 
+let rec ck_to_expr loc ctx = function
+  | CK_var a ->
+      if ctx.occ_is_single_clock then
+        error_other loc
+          "ck_to_expr received un-handled CK_var argument (when ctx.occ_is_single_clock)"
+        (* this should be handled by the caller, as we should return an empty expression *)
+      else
+        (* printf "accessing (2!!) abs clock %d in node %a n_abs_clocks %d\n" a Ident.print_full
+                ctx.occ_node_name (Array.length ctx.occ_abs_clocks); *)
+        OCE_var ctx.occ_abs_clocks.(a)
+  | CK_on (CK_var _, b, x) when ctx.occ_is_single_clock ->
+      if b then OCE_var x else OCE_unop (Unop_not, OCE_var x)
+  | CK_on (ck, b, x) ->
+      OCE_binop
+        (Binop_and, ck_to_expr loc ctx ck, if b then OCE_var x else OCE_unop (Unop_not, OCE_var x))
+
+let translate_reset loc ctx = function
+  | [] -> None
+  | e0 :: exprs ->
+      (* since the clock of a reset condition is unrelated to the clock of the condition, for a condition (expr1, ..., expr_n), we reset if ((ck_1 && expr1) || ... || (ck_n && expr_n)) *)
+      let translate_e_with_ck ctx (e : bool n_expr) =
+        let ck =
+          match (e.nexpr_clock, e.nexpr_ty) with NEC_shape (NECK_ck ck, _), _ -> ck | _ -> .
+        in
+        match ck with
+        | CK_var _ when ctx.occ_is_single_clock -> translate_expr ctx e
+        | _ -> OCE_binop (Binop_and, ck_to_expr loc ctx ck, translate_expr ctx e)
+      in
+      let reset_expr =
+        List.fold_left
+          (fun full_expr e -> OCE_binop (Binop_or, full_expr, translate_e_with_ck ctx e))
+          (translate_e_with_ck ctx e0) exprs
+      in
+      Some reset_expr
+
 let rec translate_assign ctx x nce resets =
+  let loc = nce.ncexpr_loc in
   match nce.ncexpr_desc with
   | NCE_expr ne ->
       begin match resets with
-      | None | Some ([], _) -> OCS_assign (x, translate_expr ctx ne)
-      | Some (e0 :: exprs, v) ->
-          let full_expr =
-            List.fold_left
-              (fun full_expr e -> OCE_binop (Binop_and, full_expr, translate_expr ctx e))
-              (translate_expr ctx e0) exprs
-          in
-          OCS_case
-            (full_expr, [ OCS_assign (x, OCE_const v) ], [ OCS_assign (x, translate_expr ctx ne) ])
+      | None -> OCS_assign (x, translate_expr ctx ne)
+      | Some (resets, v) ->
+          begin match translate_reset loc ctx resets with
+          | None -> OCS_assign (x, translate_expr ctx ne)
+          | Some reset_expr ->
+              OCS_case
+                ( reset_expr,
+                  [ OCS_assign (x, OCE_const v) ],
+                  [ OCS_assign (x, translate_expr ctx ne) ] )
+          end
       end
   | NCE_merge (var, nceT, nceF) ->
       OCS_case
@@ -124,43 +161,18 @@ let translate_eq eq ctx =
       let o = (Ident.make_obj f.nn_name.name ctx.occ_node_name, f) in
       (* to include less IF's, if the function has only one clock argument, we could move it to base and here control the step call on this clock instead *)
       let loc = patt.tnepatt_loc in
-      let rec ck_to_expr = function
-        | CK_var a ->
-            if ctx.occ_is_single_clock then
-              error_other loc "ck_to_expr received un-handled CK_var argument"
-            else
-              (* printf "accessing (2!!) abs clock %d in node %a n_abs_clocks %d\n" a Ident.print_full
-                ctx.occ_node_name (Array.length ctx.occ_abs_clocks); *)
-              OCE_var ctx.occ_abs_clocks.(a)
-        | CK_on (CK_var _, b, x) when ctx.occ_is_single_clock ->
-            if b then OCE_var x else OCE_unop (Unop_not, OCE_var x)
-        | CK_on (ck, b, x) ->
-            OCE_binop
-              (Binop_and, ck_to_expr ck, if b then OCE_var x else OCE_unop (Unop_not, OCE_var x))
-      in
       let call_stmt =
         match insts_ck with
         | [] -> error_other loc "application call with 0 clock variable"
         | [ CK_var _ ] when ctx.occ_is_single_clock -> OCS_step (patt, o, oce_args, [])
-        | [ ck ] -> OCS_case (ck_to_expr ck, [ OCS_step (patt, o, oce_args, []) ], [])
-        | cks -> OCS_step (patt, o, oce_args, List.map ck_to_expr cks)
+        | [ ck ] -> OCS_case (ck_to_expr loc ctx ck, [ OCS_step (patt, o, oce_args, []) ], [])
+        | cks -> OCS_step (patt, o, oce_args, List.map (ck_to_expr loc ctx) cks)
       in
       let full_stmts =
-        match resets with
-        | [] -> call_stmt :: ctx.occ_stmts
-        | e0 :: exprs ->
-            let reset_expr =
-              List.fold_left
-                (fun full_expr e -> OCE_binop (Binop_and, full_expr, translate_expr ctx e))
-                (translate_expr ctx e0) exprs
-            in
-            (* all resets *)
-
-            let ck =
-              match (e0.nexpr_clock, e0.nexpr_ty) with NEC_shape (NECK_ck ck, _), _ -> ck | _ -> .
-            in
-            control e0.nexpr_loc ctx ck (OCS_case (reset_expr, [ OCS_reset o ], []))
-            :: call_stmt :: ctx.occ_stmts
+        match translate_reset loc ctx resets with
+        | None -> call_stmt :: ctx.occ_stmts
+        | Some reset_expr ->
+            OCS_case (reset_expr, [ OCS_reset o ], []) :: call_stmt :: ctx.occ_stmts
       in
       {
         ctx with

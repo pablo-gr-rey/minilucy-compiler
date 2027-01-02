@@ -1,24 +1,24 @@
--- node count() returns (a: int);
--- let
---    a = 0 -> 1 + pre a;
---    -- a = 0 -> 1;
--- tel;
+node count() returns (a: int);
+let
+   a = 0 -> 1 + pre a;
+   -- a = 0 -> 1;
+tel;
 
--- node copy(a, b: int) returns (x, y: int);
--- let
---    x = a;
---    y = b;
--- tel;
+node copy(a, b: int) returns (x, y: int);
+let
+   x = a;
+   y = b;
+tel;
 
--- node sum(a, b: int) returns (c: int);
--- let
---    c = a + b;
--- tel;
+node sum(a, b: int) returns (c: int);
+let
+   c = a + b;
+tel;
 
--- node main(a, b: int; tick: bool) returns (c: int);
--- let
---    c = merge tick (true -> sum(a when tick, b when tick)) (false -> 1);
--- tel;
+node main(a, b: int; tick: bool) returns (c: int);
+let
+   c = merge tick (true -> sum(a when tick, b when tick)) (false -> 1);
+tel;
 
 node unused_cks(x: int) returns (y: int);
 var c: bool;
@@ -27,116 +27,127 @@ let
    y = x + 1;
 tel;
 
--- node test_clock(a: int; c: bool) returns (x, y: int);
--- let
---    -- (x, y) = copy(a when not c, a when c);    -- heptc refuses this
---    (x, y) = copy(a when c, a when c);
--- tel;
+node test_clock(a: int; c: bool) returns (x, y: int);
+let
+   -- (x, y) = copy(a when not c, a when c);    -- heptc refuses this
+   (x, y) = copy(a when c, a when c);
+tel;
 
--- node bli() returns (b: bool);
--- let
---    b = (1, 2) = (3, 4);
--- tel;
-
-
--- node tt(a: int) returns (b: int);
--- let
---    b = ((a + 1) * (a + 2)) % a;
--- tel;
-
--- node test() returns (b: int);
--- var a, x, y, z: int;
--- let
---    a = 1;
---    x = a;
---    y = x;
---    z = y;
---    b = tt(3);
--- tel;
-
--- node f(x: int) returns (y: int);
--- let
--- y = 1 ;
--- tel;
-
--- node g() returns (y: int);
--- let 
--- y = f(0) ;
--- tel;
-
--- node copy2(a, b: int) returns (x, y: int);
--- let
---    x = a;
---    y = a + b;
--- tel;
+node bli() returns (b: bool);
+let
+   -- b = (1, 2) = (3, 4);    -- heptc refuses this
+   b = 1 = 3;
+tel;
 
 
--- node add_mem(a, b: int) returns (c: int);
--- var o: int;
--- let
---     c = a + b + o;
---     o = 0 fby (1 + 4 -> pre o);
--- tel;
+node tt(a: int) returns (b: int);
+let
+   b = ((a + 1) * (a + 2)) % a;
+tel;
 
--- node t_reset() returns (d, e: int);
--- var c: bool;
--- let
---    reset
---       e = d + 1;
---       d = (2 fby 3);
---    every (c and not c);
---    c = true fby false;
--- tel;
+node test_0() returns (b: int);
+var a, x, y, z: int;
+let
+   a = 1;
+   x = a;
+   y = x;
+   z = y;
+   b = tt(3);
+tel;
 
--- node fb_y() returns (d: int);
--- let
---    d = 0 fby (1+d);
--- tel;
+node f(x: int) returns (y: int);
+let
+   y = 1 ;
+tel;
 
--- node res(c: bool) returns (d, e: int);
--- let
---    reset
---       d = 0 fby (1+d);
---       e = fb_y();
---    every c;
--- tel;
+node g() returns (y: int);
+let 
+   y = f(0) ;
+tel;
 
--- node test(a: int) returns (o1, o2: int);
--- let
---    (o1, o2) = (1 -> 3, 3 -> 3);
--- tel;
+node copy2(a, b: int) returns (x, y: int);
+let
+   x = a;
+   y = a + b;
+tel;
 
--- node test_rep(e: bool) returns (c: int);
--- var a, b: int; d: bool;
--- let
---    d = e;
---    a = merge d (true -> 1 when d) (false -> 1 when not d);
---    b = a;
---    c = b + 1;
--- tel;
 
--- node bad_init(a: int) returns (b: int);
--- let
---    b = a -> pre a;
--- tel;
+node add_mem(a, b: int) returns (c: int);
+var o: int;
+let
+    c = a + b + o;
+    o = 0 fby (1 + (4 -> pre o));
+tel;
 
--- node add(x, y: int) returns (z: int);
--- let
---    z = (x + y) + x;
--- tel;
+node t_reset() returns (d, e: int);
+var c: bool;
+let
+   reset
+      e = d + 1;
+      d = (2 fby 3);
+   every (c and not c);
+   c = true fby false;
+tel;
 
--- node min(x, y: int) returns (z: int);
--- let
---    z = if x <= y then x else y;
--- tel;
+node fb_y() returns (d: int);
+let
+   d = 0 fby (1+d);
+tel;
 
--- node low(x, y: int) returns (l: int);
--- let
---    l = x -> min(min(x, y), pre l);
--- tel;
+node res(c: bool) returns (d, e: int);
+let
+   reset
+      d = 0 fby (1+d);
+      e = fb_y();
+   every c;
+tel;
 
--- node main(x, y: int) returns (l: int);
--- let
---    -- l = low(x, pre y);      -- heptc considers this unitialized (I think wrongfully)
---    l = low(x, y);
--- tel;
+node test(a: int) returns (o1, o2: int);
+let
+   (o1, o2) = (1 -> 3, 3 -> 3);
+tel;
+
+node test_rep(e: bool) returns (c: int);
+var a, b: int; d: bool;
+let
+   d = e;
+   a = merge d (true -> 1 when d) (false -> 1 when not d);
+   b = a;
+   c = b + 1;
+tel;
+
+node bad_init(a: int) returns (b: int);
+let
+   b = a -> pre a;
+tel;
+
+node add(x, y: int) returns (z: int);
+let
+   z = (x + y) + x;
+tel;
+
+node min(x, y: int) returns (z: int);
+let
+   z = if x <= y then x else y;
+tel;
+
+node low(x, y: int) returns (l: int);
+let
+   l = x -> min(min(x, y), pre l);
+tel;
+
+node main00(x, y: int) returns (l: int);
+let
+   -- l = low(x, pre y);      -- heptc considers this unitialized (I think wrongfully)
+   l = low(x, y);
+tel;
+
+node test_dbl_reset(a, b: bool) returns (c, d: int);
+let
+    reset
+        reset
+            c = 0 fby (c+1);
+            d = count();
+        every a;
+    every b;
+tel;

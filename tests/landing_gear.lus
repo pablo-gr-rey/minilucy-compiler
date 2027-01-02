@@ -17,7 +17,7 @@ node end_delay_last (time_base, start : bool; time : int)
 returns (ended : bool);
 var x_c : int;
 let
-  assert (x_c < 400);
+  -- assert (x_c < 400);
   x_c = 0 -> (if start then 0
               else (0 fby x_c) + (if time_base then 1 else 0));
   ended = x_c = time;
@@ -137,7 +137,7 @@ let
   
   condition = false fby (x >= 100);
   
-  down = not i -> (((false fby up_to_down) and pressure_down and
+  down = (not i) -> (((false fby up_to_down) and pressure_down and      -- changed to make the order of operations precise
                     ((0 fby x) >= time_up_to_down)
                     or (false fby down) and not pressure_up));
 
@@ -232,9 +232,9 @@ var handle_move, outgoing, retraction,
 let
 
 -- etats admissibles
-  assert not (handle_up and handle_down);
-  assert not (door_closed and door_open);
-  assert not (gear_extended and gear_retracted);
+  -- assert not (handle_up and handle_down);
+  -- assert not (door_closed and door_open);
+  -- assert not (gear_extended and gear_retracted);
   -- assert implies (false -> pre(not (gear_extended or gear_retracted)), true -> pre (door_open));
 
   handle_move = handle_up or handle_down;

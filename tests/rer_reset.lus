@@ -9,15 +9,32 @@ let
   cpt = n fby (cpt - 1);
 tel
 
+-- node rising(i: bool)
+-- returns (o: bool)
+-- var
+-- -- edge, ck: bool;
+-- v: int;
+-- let
+--   -- edge = i;
+--   -- ck = i;
+--    reset
+--       v = merge i (true -> 1) (false -> 0);
+--     every i;
+--     o = v > 0;
+-- tel;
+
 node rising_edge_retrigger(i : bool; n : int)
 returns (o : bool)
 var edge, ck : bool; v : int;
 let
   edge = i and (false fby (not i));
   ck = edge or (false fby o);
-  v = merge ck
-            ((restart count_down every edge)(n when ck))
-            0;
+  reset
+    v = merge ck
+            -- ((restart count_down every edge)(n when ck))
+            (true -> count_down(n when ck))
+            (false -> 0);
+  every edge; 
   o = v > 0;
 tel
 

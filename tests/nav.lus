@@ -1,36 +1,40 @@
-node euler(x0, u: float64) returns (x: float64);
-var i: bool; px: float64;
+node euler(x0, u: real) returns (x: real);
+var i: bool; px: real;
 let
   i = true fby false;
-  x = if i then x0 else (px + 0.1 * u);
+  x = if i then x0 else (px +. 0.1 *. u);
   px = 0.0 fby x;
 tel
 
-node ins(gps, xv: float64) returns (x: float64; alarm: bool);
-var k: int; px: float64; xe: float64 when not alarm;
+node ins(gps, xv: real) returns (x: real; alarm: bool);
+var k: int; px: real; xe: real when not alarm;
 let
   k = 0 fby (k + 1);
   alarm = (k >= 50);
   xe = euler(gps when not alarm, xv when not alarm);
-  x = merge alarm (px when alarm) xe;
-  px = 0. fby x;
+  x = merge alarm (true -> px when alarm) (false -> xe);
+  px = 0.0 fby x;
 tel
 
-node driver(gps, xv, yv : float64; r : bool)
-returns (x, y : float64);
+node driver(gps, xv, yv : real; r : bool)
+returns (x, y : real);
 var alarmx, alarmy : bool;
 let
-  x, alarmx = (restart ins every r)(gps, xv);
-  y, alarmy = (restart ins every r)(gps, yv);
+  reset
+    (x, alarmx) = ins(gps, xv);
+    (y, alarmy) = ins(gps, yv);
+  every r;
 tel
 
-node nav(gps, xv: float64; s: bool) returns (x: float64; alarm: bool);
-  var r, c, cm: bool; insr: float64 when not c; alr: bool when not c;
+node nav(gps, xv: real; s: bool) returns (x: real; alarm: bool);
+  var r, c, cm: bool; insr: real when not c; alr: bool when not c;
 let
-  insr, alr = (restart ins every r) (gps when not c, xv when not c);
-  x = merge c (gps when c) insr;
-  alarm = merge c false alr;
-  cm = merge c (not s when c) (s when not c);
+  reset
+    (insr, alr) = ins (gps when not c, xv when not c);
+  every r;
+  x = merge c (true -> gps when c) (false -> insr);
+  alarm = merge c (true -> false) (false -> alr);
+  cm = merge c (true -> not s when c) (false -> s when not c);
   c = true fby cm;
   r = false fby (s and c);
 tel

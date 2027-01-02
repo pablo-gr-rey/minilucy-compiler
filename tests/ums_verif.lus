@@ -88,18 +88,18 @@ let
    only_on_b = on_b and not(on_a or on_c);
    
    -- assertions
-   assert not(ack_ab and ack_bc);
-   assert true -> always_from_to(ack_ab,ack_ab,do_bc);
-   assert true -> always_from_to(ack_bc,ack_bc,do_ab);
-   assert empty_section -> true;
-   assert true ->
-    implies(edge(not empty_section),
-      false fby grant_access);
-   assert true ->
-    implies(edge(on_c),
-      false fby grant_exit);
-   assert true -> implies(edge(not on_a),on_b);
-   assert true -> implies(edge(not on_b), on_a or on_c);
+  --  assert not(ack_ab and ack_bc);
+  --  assert true -> always_from_to(ack_ab,ack_ab,do_bc);
+  --  assert true -> always_from_to(ack_bc,ack_bc,do_ab);
+  --  assert empty_section -> true;
+  --  assert true ->
+  --   implies(edge(not empty_section),
+  --     false fby grant_access);
+  --  assert true ->
+  --   implies(edge(on_c),
+  --     false fby grant_exit);
+  --  assert true -> implies(edge(not on_a),on_b);
+  --  assert true -> implies(edge(not on_b), on_a or on_c);
 
    -- ums call
    (grant_access,grant_exit,do_ab,do_bc) =

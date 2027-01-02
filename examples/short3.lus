@@ -1,0 +1,14 @@
+node count() returns (d: int);
+let
+    d = 0 fby (d+1);
+tel;
+
+node test(a, b: bool) returns (c, d: int);
+let
+    reset
+        reset
+            c = 0 fby (c+1);
+            d = count();
+        every a;
+    every b;
+tel;
